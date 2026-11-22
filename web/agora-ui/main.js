@@ -735,8 +735,8 @@ class MenuView {
         this.parent = parent;
         this.container = container;
         this.buildGlobalGroup();
-        this.buildChatGroup();
         this.buildArkGroup();
+        this.buildChatGroup();
     }
     async loadMenu(chatID) {
         this.chatID = chatID;

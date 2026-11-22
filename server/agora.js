@@ -2762,6 +2762,8 @@ var MemoryUtil;
         prompt: "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
         shortLimit: 80,
         longLimit: 8,
+        chatShortLimit: 20,
+        chatLongLimit: 2,
         activeLimit: 2,
         activeEntries: 8,
         activeLines: 2,
@@ -2923,7 +2925,8 @@ var MemoryUtil;
         const cataloguePath = NodeUtil.getPath(arksPath, params.process.arkName, "catalogue.json");
         const memory = await LibraryUtil.readEntries(cataloguePath);
         const actives = [];
-        const entries = [];
+        const otherEntries = [];
+        const chatEntries = [];
         const names = new Map();
         for (const name in memory) {
             if (name == `active-${params.chatID}`) {
@@ -2933,7 +2936,12 @@ var MemoryUtil;
             }
             else {
                 const entry = memory[name];
-                entries.push(entry);
+                if (entry.source == params.chatID) {
+                    chatEntries.push(entry);
+                }
+                else {
+                    otherEntries.push(entry);
+                }
                 names.set(entry, name);
             }
         }
@@ -2956,30 +2964,61 @@ var MemoryUtil;
                 activeContents[name] = content;
             }
         }
-        const selection = TopicMatcher.selectMemoriesFor(context, entries, params.memory.shortLimit, params.memory.longLimit);
-        const lines = [];
-        if (selection.shorts.length) {
-            lines.push("Other memories:\n");
-            for (const entry of selection.shorts) {
-                const date = DateUtil.toLocalDate(entry.start);
-                lines.push(`${date} – ${entry.short}`);
+        const chatShortLimit = Math.max(0, Math.floor(params.memory.chatShortLimit));
+        const chatLongLimit = Math.max(0, Math.floor(params.memory.chatLongLimit));
+        const otherShortLimit = Math.max(0, params.memory.shortLimit - chatShortLimit);
+        const otherLongLimit = Math.max(0, params.memory.longLimit - chatLongLimit);
+        const chatSelection = TopicMatcher.selectMemoriesFor(context, chatEntries, chatShortLimit, chatLongLimit);
+        const chatSelected = new Set([...chatSelection.shorts, ...chatSelection.expanded]);
+        const otherPool = [...otherEntries];
+        for (const entry of chatEntries) {
+            if (chatSelected.has(entry) == false) {
+                otherPool.push(entry);
             }
-            lines.push("");
         }
-        for (const entry of selection.expanded) {
-            const name = names.get(entry);
-            const start = DateUtil.toLocalFull(entry.start);
-            const end = DateUtil.toLocalFull(entry.end);
-            const path = NodeUtil.getPath(arksPath, params.process.arkName, "Memories", `${name}.txt`);
-            const content = await FileUtil.readTextLocked(path) ?? "";
-            lines.push(`Memory from ${entry.source} at ${start} to ${end}:\n\n${content}\n`);
+        const otherSelection = TopicMatcher.selectMemoriesFor(context, otherPool, otherShortLimit, otherLongLimit);
+        const otherShorts = [];
+        const otherExpanded = [];
+        const chatShorts = [...chatSelection.shorts];
+        const chatExpanded = [...chatSelection.expanded];
+        for (const entry of otherSelection.shorts) {
+            if (entry.source == params.chatID) {
+                chatShorts.push(entry);
+            }
+            else {
+                otherShorts.push(entry);
+            }
         }
+        for (const entry of otherSelection.expanded) {
+            if (entry.source == params.chatID) {
+                chatExpanded.push(entry);
+            }
+            else {
+                otherExpanded.push(entry);
+            }
+        }
+        const activeLines = [];
         if (useActives) {
             for (const name of activeNames) {
                 const entry = memory[name];
                 const content = activeContents[name];
-                lines.push(`Active memory from ${entry.source}:\n\n${content}\n`);
+                activeLines.push(`Active memory from ${entry.source}:\n\n${content}\n`);
             }
+        }
+        const otherLines = await buildMemoryLines(params.process.arkName, { shorts: otherShorts, expanded: otherExpanded }, names, activeLines);
+        const chatLines = await buildMemoryLines(params.process.arkName, { shorts: chatShorts, expanded: chatExpanded }, names, []);
+        const lines = [];
+        if (otherLines.length && chatLines.length) {
+            lines.push("Memories from other chats:\n");
+            lines.push(...otherLines);
+            lines.push("Memories from this chat:\n");
+            lines.push(...chatLines);
+        }
+        else if (otherLines.length) {
+            lines.push(...otherLines);
+        }
+        else {
+            lines.push(...chatLines);
         }
         return lines.join("\n").trim();
     }
@@ -3006,6 +3045,26 @@ var MemoryUtil;
         return result;
     }
     MemoryUtil.loadShortMemories = loadShortMemories;
+    async function buildMemoryLines(arkName, selection, names, activeLines) {
+        const lines = [];
+        if (selection.shorts.length) {
+            for (const entry of selection.shorts) {
+                const date = DateUtil.toLocalDate(entry.start);
+                lines.push(`${date} – ${entry.short}`);
+            }
+            lines.push("");
+        }
+        for (const entry of selection.expanded) {
+            const name = names.get(entry);
+            const start = DateUtil.toLocalFull(entry.start);
+            const end = DateUtil.toLocalFull(entry.end);
+            const path = NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
+            const content = await FileUtil.readTextLocked(path) ?? "";
+            lines.push(`Memory from ${entry.source} at ${start} to ${end}:\n\n${content}\n`);
+        }
+        lines.push(...activeLines);
+        return lines;
+    }
     async function addMemoryEntry(arkName, name, content, entry) {
         const memoriesPath = NodeUtil.getPath(arksPath, arkName, "Memories");
         await NodeUtil.makeDirPromise(memoriesPath, { recursive: true });

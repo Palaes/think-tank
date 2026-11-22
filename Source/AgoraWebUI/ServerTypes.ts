@@ -88,6 +88,8 @@ interface SettingsMemory {
 	prompt?: string;
 	shortLimit?: number;
 	longLimit?: number;
+	chatShortLimit?: number;
+	chatLongLimit?: number;
 	activeLimit?: number;
 	activeEntries?: number;
 	activeLines?: number;

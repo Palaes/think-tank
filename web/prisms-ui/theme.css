@@ -80,9 +80,9 @@
 /* main colors and typography */
 
 html {
-	font-family: Roboto Flex, -apple-system, Cambria, sans-serif;
+	font-family: Roboto-Palaes, Roboto Flex, -apple-system, Calibri, sans-serif;
 	font-size: 11pt;
-	line-height: 1.5;
+	line-height: 16pt;
 	letter-spacing: 0.02rem;
 	color: var(--text-normal);
 	background: var(--background);

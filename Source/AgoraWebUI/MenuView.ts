@@ -73,8 +73,8 @@ class MenuView {
 		this.parent = parent;
 		this.container = container;
 		this.buildGlobalGroup();
-		this.buildChatGroup();
 		this.buildArkGroup();
+		this.buildChatGroup();
 	}
 
 	public async loadMenu(chatID: string): Promise<void> {

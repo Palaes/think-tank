@@ -156,9 +156,9 @@ button,
 select,
 input,
 textarea {
-	font-family: Roboto-Palaes, Roboto Flex, -apple-system, Cambria, sans-serif;
+	font-family: Roboto-Palaes, Roboto Flex, -apple-system, Calibri, sans-serif;
 	font-size: 11pt;
-	line-height: 1.5;
+	line-height: 16pt;
 	letter-spacing: 0.02rem;
 }
 
@@ -171,25 +171,25 @@ textarea {
 
 body.fontCharter #chatContent,
 body.fontCharter #editorInput {
-	font-family: "Charter-Palaes", Charter, serif;
-	font-size: 12.5pt;
+	font-family: Charter-Palaes, Charter, serif;
+	font-size: 12pt;
 	line-height: 18pt;
-	letter-spacing: 0.04rem;
+	letter-spacing: 0.05rem;
 }
 
 body.fontRoboto #chatContent,
 body.fontRoboto #editorInput {
-	font-family: "Roboto-Palaes", "Roboto Flex", -apple-system, Cambria, sans-serif;
+	font-family: Roboto-Palaes, Roboto Flex, -apple-system, Calibri, sans-serif;
 	font-size: 12pt;
 	line-height: 18pt;
-	letter-spacing: 0.02rem;
+	letter-spacing: 0.03rem;
 }
 
 body.fontConsolas #chatContent,
 body.fontConsolas #editorInput {
-	font-family: "Consolas-Palaes", Consolas, monospace;
-	font-size: 11.5pt;
-	line-height: 18pt;
+	font-family: Consolas-Palaes, Consolas, monospace;
+	font-size: 11pt;
+	line-height: 17pt;
 	letter-spacing: 0.01rem;
 }
 
@@ -501,7 +501,8 @@ body.chatApp textarea {
 	padding-right: 5px;
 	font-family: Consolas-Palaes, Consolas, monospace;
 	font-size: 10pt;
-	line-height: 1.5;
+	line-height: 16pt;
+	letter-spacing: 0.01rem;
 	color: var(--ui-text-normal);
 	background: var(--panel-widget);
 	resize: none;
@@ -533,8 +534,10 @@ body.chatApp textarea {
 }
 
 .messageHeader {
-	font-family: Consolas, monospace;
+	font-family: Consolas-Palaes, Consolas, monospace;
 	font-size: 13pt;
+	line-height: 18pt;
+	letter-spacing: 0.02rem;
 	font-weight: bold;
 }
 
@@ -578,8 +581,10 @@ body.chatApp textarea {
 .role-env .messageContent,
 .type-document .messageContent,
 .type-image .messageContent {
-	font-family: Consolas, monospace;
+	font-family: Consolas-Palaes, Consolas, monospace;
 	font-size: 11pt;
+	line-height: 17pt;
+	letter-spacing: 0.01rem;
 	color: var(--content-data);
 }
 
