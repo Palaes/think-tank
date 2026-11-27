@@ -54,7 +54,7 @@ namespace TextUtil {
 		}
 	}
 
-	// tokanizes meta tag syntax
+	// tokenizes meta tag syntax
 	export async function * metaTokens(stream: AsyncIterable<string>): AsyncIterable<string> {
 		let remainder = "";
 		for await (const chunk of stream) {
@@ -63,7 +63,7 @@ namespace TextUtil {
 			remainder = tokens.pop();
 			yield * tokens;
 			if (remainder.endsWith("[") || remainder.endsWith("]")) {
-				// could be partial token
+				// TODO: Handle a partial token.
 			} else {
 				yield remainder;
 				remainder = "";
@@ -113,13 +113,13 @@ namespace TextUtil {
 		if (value.length > sizeLimit) {
 			return value
 				.substring(0, sizeLimit)
-				.split(/s+/)
+				.split(/\s+/)
 				.slice(0, -1)
 				.join(" ")
 				.concat("...");
 		}
 		return value
-			.split(/s+/)
+			.split(/\s+/)
 			.join(" ");
 	}
 

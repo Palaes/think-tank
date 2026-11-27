@@ -64,7 +64,6 @@ class MenuView {
 	private chatID: string;
 	private arkName: string;
 	private modelNames: string[] = [];
-	// private models: { [ key: string ]: ModelSettings } = {};
 	private globalSettings: AgoraSettings = {};
 	private chatSettings: AgoraSettings = {};
 	private arkSettings: AgoraSettings = {};

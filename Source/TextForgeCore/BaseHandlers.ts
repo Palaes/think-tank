@@ -2,7 +2,6 @@
 
 class BaseHandlers {
 	public static async set(state: ExecutionState, name: string, value: string): Promise<void> {
-		// name = await state.expandName(name);
 		value = await state.expandValue(value);
 		state.setVariable(name, value);
 	}

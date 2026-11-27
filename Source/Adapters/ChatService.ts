@@ -25,13 +25,11 @@ namespace ChatService {
 				checkAbort(handler);
 				const data = adapter.processChatResponseLine(params, line);
 				if (data.thinking) {
-					// data.thinking = TextUtil.normalizeTypography(data.thinking);
 					streamThought(params.thought, thought, wrote, data.thinking, handler.onChunk);
 					thought = data.thinking;
 					wrote = null;
 				}
 				if (data.content) {
-					// data.content = TextUtil.normalizeTypography(data.content);
 					streamContent(params.thought, thought, wrote, data.content, handler.onChunk);
 					if (handler.onSpeak) {
 						handler.onSpeak(data.content);

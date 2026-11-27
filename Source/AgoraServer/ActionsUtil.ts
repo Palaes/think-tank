@@ -42,7 +42,7 @@ namespace ActionsUtil {
 	async function executeAction(params: CombinedParams, entry: ContextEntry, groupName: string, actionName: string, args: string): Promise<ContextEntry> {
 		const actionGroup = WorkshopUtil.gatherActions(params)[groupName];
 		if (actionGroup == null) {
-			return reportError(`action group ${groupName} does not exist`)
+			return reportError(`action group ${groupName} does not exist`);
 		}
 		const actionHandler = actionGroup[actionName];
 		if (actionHandler == null) {

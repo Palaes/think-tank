@@ -12,8 +12,6 @@
 /// <reference path="ParamsUtil.ts" />
 /// <reference path="TopicMatcher.ts" />
 
-type MemoryMode = "enabled" | "readonly" | "disabled";
-
 interface MemorySettings {
 	model: string;
 	prompt: string;

@@ -71,7 +71,7 @@ class ScriptParser {
 				token = "";
 				state = "normal";
 			} else if (transition) {
-				state = transition
+				state = transition;
 			} else if (state == "cmt") {
 				// discard comment text
 			} else {

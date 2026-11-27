@@ -74,7 +74,7 @@ The `default` entry is the fallback. Agora resolves the main, small and vision r
 
 An Ark is the character you talk to. An Ark is a folder under `~/ThinkTank/Agora/Arks` with a `settings.json` and any Markdown prompts you add.
 
-Create an Ark with `manage Arks`, then `create`. The Ark editor lists every global prompt and every Ark prompt, and lets you edit the Ark's JSON settings as well.
+Open `Ark Settings`, then `edit settings`. The Ark page lists every global prompt and every Ark prompt, and lets you edit the Ark's JSON settings as well. Use `create` there to make an Ark.
 
 The Ark settings are ordinary JSON:
 
@@ -134,7 +134,7 @@ The image and document workshops have an upload mode:
 - `save` stores it in the library without describing it.
 - `describe` stores it and asks a model for a short and a long description.
 
-Stored files live under `Images/Images` and `Documents/Documents`, with a catalogue entry per file. Images also get a model-sized copy and a thumbnail when `sips`, `ffmpeg` or `magick` is available.
+Stored files live under `Images/Images` and `Documents/Documents`, with a catalogue entry per file. An image is stored as `<name>.original.<ext>`, with `<name>.large.<ext>` and `<name>.small.<ext>` beside it when `sips`, `ffmpeg` or `magick` is available. A document is stored as `<name>.<ext>`.
 
 Manage both libraries from the menu: `manage images` and `manage documents`.
 
@@ -183,13 +183,15 @@ The memory prompt and the collection limits are in the Ark settings:
 {
 	"memory": {
 		"model": "default",
-		"prompt": "Write a memory paragraph for yourself, plain text.",
-		"activeLimit": 5,
-		"activeEntries": 10,
+		"prompt": "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
+		"activeLimit": 2,
+		"activeEntries": 8,
 		"activeLines": 2,
-		"activeLength": 200,
-		"shortLimit": 300,
-		"longLimit": 30,
+		"activeLength": 80,
+		"shortLimit": 80,
+		"longLimit": 8,
+		"chatShortLimit": 20,
+		"chatLongLimit": 2,
 		"allowRead": true,
 		"allowWrite": true
 	}
@@ -280,7 +282,17 @@ The important global settings are:
 │       ├── active.json
 │       └── archive.json
 ├── Images
+│   ├── settings.json
+│   ├── catalogue.json
+│   └── Images
+│       ├── <name>.original.<ext>
+│       ├── <name>.large.<ext>
+│       └── <name>.small.<ext>
 ├── Documents
+│   ├── settings.json
+│   ├── catalogue.json
+│   └── Documents
+│       └── <name>.<ext>
 ├── TODOs
 ├── Ideas
 ├── Dream

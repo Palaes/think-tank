@@ -35,9 +35,13 @@ interface GenParam {
 	strength?: number;
 	// source
 	sourceImage?: string;
+	referenceImage?: string;
 	// job
 	type?: string;
 	upscaleModel?: string;
+	fixColors?: boolean;
+	fixContrast?: boolean;
+	fixRadius?: number;
 	// resolution
 	width?: number;
 	height?: number;
@@ -45,6 +49,10 @@ interface GenParam {
 	hiResWidth: number;
 	hiResHeight: number;
 	hiResStrength: number;
+	// tiling
+	tiling?: boolean;
+	tilingSize: number;
+	tilingOverlap: number;
 	// size embed
 	customSizeEmbed?: boolean;
 	originalWidth?: number;
@@ -57,13 +65,10 @@ interface GenParam {
 
 const defaultGenParam: GenParam = {
 	// generation
-	// combinedPrompt: "",
 	positivePrompt: "",
 	negativePrompt: "",
 	batchCount: 1,
-	// seed: 0,
 	// models
-	// model: null,
 	refinerModel: null,
 	refinerStart: 0.5,
 	loras: [],
@@ -75,6 +80,10 @@ const defaultGenParam: GenParam = {
 	shift: 1,
 	SSS: 0.3,
 	strength: 0.5,
+	// job
+	fixColors: false,
+	fixContrast: false,
+	fixRadius: 1,
 	// resolution
 	width: 768,
 	height: 512,
@@ -82,7 +91,11 @@ const defaultGenParam: GenParam = {
 	hiResWidth: 1152,
 	hiResHeight: 768,
 	hiResStrength: 0.5,
-	// size mebed
+	// tiling
+	tiling: false,
+	tilingSize: 768,
+	tilingOverlap: 256,
+	// size embed
 	customSizeEmbed: false,
 	originalWidth: 768,
 	originalHeight: 512,

@@ -20,12 +20,14 @@ type ProgressHandler = (percentage: number) => void;
 interface ImageGenParams {
 	APIType: string;
 	APIHost: string;
+	APIKey?: string;
 	APITool: string;
 	modelsFolder?: string;
 	inputMode?: ImageInputMode;
 	inputImage?: string;
 	positivePrompt?: string;
 	negativePrompt?: string;
+	stylePreset?: string;
 	batchCount?: number;
 	seed?: number;
 	seedMode?: string;
@@ -46,6 +48,9 @@ interface ImageGenParams {
 	hiResWidth?: number;
 	hiResHeight?: number;
 	hiResStrength?: number;
+	tiled?: boolean;
+	tileSize?: number;
+	tileOverlap?: number;
 	customSizeEmbed?: boolean;
 	originalWidth?: number;
 	originalHeight?: number;
@@ -59,5 +64,5 @@ interface ImageGenAdapter {
 	convertTo(params: ImageGenParams): any;
 	convertFrom(data: any): ImageGenParams;
 	parse(data: string): any;
-	generate(data: any, outputPath: string, signal: AbortSignal, onProgress?: ProgressHandler): Promise<string>;
+	generate(data: any, outputPath: string, signal: AbortSignal, onProgress?: ProgressHandler): Promise<string[]>;
 }

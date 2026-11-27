@@ -10,11 +10,11 @@
 		<string>./server/agora.js</string>
 	</array>
 	<key>WorkingDirectory</key>
-	<string>/path/to/think-tank-old</string>
+	<string>/path/to/think-tank</string>
 	<key>StandardOutPath</key>
-	<string>/path/to/think-tank-old/agora-server.log</string>
+	<string>/path/to/think-tank/agora-server.log</string>
 	<key>StandardErrorPath</key>
-	<string>/path/to/think-tank-old/agora-server.log</string>
+	<string>/path/to/think-tank/agora-server.log</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

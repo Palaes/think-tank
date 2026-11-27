@@ -43,16 +43,18 @@ External tool paths should come from `SettingsUtil.getLocation()` or from adapte
 
 ## Build Model
 
-Each application compiles to one JavaScript file:
+Each bundle compiles to one JavaScript file:
 
 ```text
-Source/AgoraServer/AgoraServer.ts    -> server/agora.js
-Source/AgoraWebUI/AgoraWebUI.ts      -> web/agora-ui/main.js
-Source/SettingsEditor/SettingsEditor.ts
-  + Source/AgoraWebUI/Interface.ts   -> web/agora-conf/main.js
-Source/PrismsServer/PrismsServer.ts  -> server/prisms.js
-Source/PrismsWebUI/SDControl.ts      -> web/prisms/main.js
-Source/TextForge/Main.ts             -> tool/textforge.js  (intended; the current build config is stale)
+Source/AgoraServer/AgoraServer.ts        -> server/agora.js
+Source/AgoraWebUI/AgoraWebUI.ts          -> web/agora-ui/main.js
+Source/ContentWebUI/SettingsEditor.ts
+  + Source/AgoraWebUI/Interface.ts       -> web/content/main.js
+Source/PrismsServer/PrismsServer.ts      -> server/prisms.js
+Source/PrismsWebUI/SDControl.ts          -> web/prisms-ui/main.js
+Source/TextForgeServer/Main.ts           -> server/textforge.js
+Source/TextForgeTool/Main.ts             -> tool/textforge.js
+Source/TextForgeWebUI/TextForgeWebUI.ts  -> web/textforge-ui/main.js
 ```
 
 The build configurations live in `build/`. They use:
@@ -76,8 +78,6 @@ The emit order matters. A class must be referenced before any class that reads i
 
 Development watchers are started by `develop.sh`. Servers are restarted with `entr` when their bundles change.
 
-The TextForge build was out of date: `build/textforge.tool.json` named `Source/TextForge/TextForge.ts`. Phase 1 points it at `Source/TextForgeTool/Main.ts`; Phase 2 repairs the stale Common paths and the missing `ConfigUtil`.
-
 ## Source Layout
 
 Current layout:
@@ -91,11 +91,14 @@ Source/
   PrismsServer/    Prisms routes, storage, and generation
   PrismsWebUI/     Prisms control client
   PrismsLibrary/   shared Prisms types, catalogues, and image metadata
-  ContentServer/   server-side content storage and editing helpers
+  ContentServer/   server-side content storage and editing helpers (`LibraryUtil`)
   ContentWebUI/    settings editor and editor utilities
   Workshops/       Agora workshops
   Language/        collected parsers, still separate implementations
+  TextForgeCore/   script execution, channels and text handlers
   TextForgeTool/   script CLI tool
+  TextForgeServer/ TextForge HTTP server
+  TextForgeWebUI/  TextForge web page
 ```
 
 Target layout:
@@ -129,6 +132,7 @@ Durable data lives under locations registered in `~/.config/think-tank/locations
 ```text
 ~/ThinkTank/Agora
 ~/ThinkTank/Prisms
+~/ThinkTank/TextForge
 ```
 
 Settings resolution is layered:
@@ -137,8 +141,8 @@ Settings resolution is layered:
 code defaults
   < library or workshop settings file
   < global settings
-  < chat settings
   < Ark settings
+  < chat settings
 ```
 
 Every reader merges its file over the defaults, so a partial file is valid and a missing file falls through. Writes are serialized per path with `FileUtil.lock()`.

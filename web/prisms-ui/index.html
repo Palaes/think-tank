@@ -32,10 +32,29 @@
 				<input id="batchCount" type="range" min="1" max="20" step="1" value="1" />
 				<input type="number" SDTarget="batchCount" SDType="int" />
 			</div>
-			<div class="row" combined>
-				<label for="strength">strength</label>
-				<input id="strength" type="range" min="0" max="1" step="0.05" value="0.5" />
-				<input type="number" SDTarget="strength" SDType="float" />
+			<div id="image-to-image-group" collapsible class="collapsed group">
+				<h2>Image to Image</h2>
+				<div class="row" combined>
+					<label for="strength">strength</label>
+					<input id="strength" type="range" min="0" max="1" step="0.05" value="0.5" />
+					<input type="number" SDTarget="strength" SDType="float" />
+				</div>
+				<div class="row" combined>
+					<label for="fixRadius">Fix radius</label>
+					<input id="fixRadius" type="range" min="0.1" max="2" step="0.1" value="1" />
+					<input type="number" SDTarget="fixRadius" SDType="float" />
+				</div>
+				<div class="row">
+					<label for="fixColors">Fix colors</label>
+					<input id="fixColors" type="checkbox" SDTarget="fixColors" SDType="bool" />
+				</div>
+				<div class="row">
+					<label for="fixContrast">Fix contrast</label>
+					<input id="fixContrast" type="checkbox" SDTarget="fixContrast" SDType="bool" />
+				</div>
+				<div class="row">
+					<button id="correctSelection">correct selection</button>
+				</div>
 			</div>
 		</div>
 		<div id="model-group" collapsible class="collapsed group">
@@ -161,12 +180,12 @@
 			<h2>Resolution</h2>
 			<div class="row" combined>
 				<label for="width">width</label>
-				<input id="width" type="range" min="128" max="2048" step="64" value="768" />
+				<input id="width" type="range" min="128" max="8192" step="64" value="768" />
 				<input type="number" SDTarget="width" SDType="int" />
 			</div>
 			<div class="row" combined>
 				<label for="height">height</label>
-				<input id="height" type="range" min="128" max="2048" step="64" value="512" />
+				<input id="height" type="range" min="128" max="8192" step="64" value="512" />
 				<input type="number" SDTarget="height" SDType="int" />
 			</div>
 			<div id="hi-res-group" collapsible class="collapsed group">
@@ -177,18 +196,35 @@
 				</div>
 				<div class="row" combined>
 					<label for="hiResWidth">HR width</label>
-					<input id="hiResWidth" type="range" min="128" max="2048" step="64" value="1152" />
+					<input id="hiResWidth" type="range" min="128" max="8192" step="64" value="1152" />
 					<input type="number" SDTarget="hiResWidth" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="hiResHeight">HR height</label>
-					<input id="hiResHeight" type="range" min="128" max="2048" step="64" value="768" />
+					<input id="hiResHeight" type="range" min="128" max="8192" step="64" value="768" />
 					<input type="number" SDTarget="hiResHeight" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="hiResStrength">HR strength</label>
 					<input id="hiResStrength" type="range" min="0" max="1" step="0.05" value="0.5" />
 					<input type="number" SDTarget="hiResStrength" SDType="float" />
+				</div>
+			</div>
+			<div id="tiling-group" collapsible class="collapsed group">
+				<h2>Tiling</h2>
+				<div class="row">
+					<label for="tilingEnabled">tiling enabled</label>
+					<input id="tilingEnabled" type="checkbox" SDTarget="tiling" SDType="bool" />
+				</div>
+				<div class="row" combined>
+					<label for="tilingSize">tile size</label>
+					<input id="tilingSize" type="range" min="128" max="2048" step="64" value="768" />
+					<input type="number" SDTarget="tilingSize" SDType="int" />
+				</div>
+				<div class="row" combined>
+					<label for="tilingOverlap">tile overlap</label>
+					<input id="tilingOverlap" type="range" min="0" max="512" step="64" value="256" />
+					<input type="number" SDTarget="tilingOverlap" SDType="int" />
 				</div>
 			</div>
 			<div id="size-embed-group" collapsible class="collapsed group">
@@ -199,32 +235,32 @@
 				</div>
 				<div class="row" combined>
 					<label for="originalWidth">original width</label>
-					<input id="originalWidth" type="range" min="128" max="2048" step="64" value="768" />
+					<input id="originalWidth" type="range" min="128" max="8192" step="64" value="768" />
 					<input type="number" SDTarget="originalWidth" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="originalHeight">original height</label>
-					<input id="originalHeight" type="range" min="128" max="2048" step="64" value="512" />
+					<input id="originalHeight" type="range" min="128" max="8192" step="64" value="512" />
 					<input type="number" SDTarget="originalHeight" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="targetWidth">target width</label>
-					<input id="targetWidth" type="range" min="128" max="2048" step="64" value="768" />
+					<input id="targetWidth" type="range" min="128" max="8192" step="64" value="768" />
 					<input type="number" SDTarget="targetWidth" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="targetHeight">target height</label>
-					<input id="targetHeight" type="range" min="128" max="2048" step="64" value="512" />
+					<input id="targetHeight" type="range" min="128" max="8192" step="64" value="512" />
 					<input type="number" SDTarget="targetHeight" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="negativeWidth">negative width</label>
-					<input id="negativeWidth" type="range" min="128" max="2048" step="64" value="768" />
+					<input id="negativeWidth" type="range" min="128" max="8192" step="64" value="768" />
 					<input type="number" SDTarget="negativeWidth" SDType="int" />
 				</div>
 				<div class="row" combined>
 					<label for="negativeHeight">negative height</label>
-					<input id="negativeHeight" type="range" min="128" max="2048" step="64" value="512" />
+					<input id="negativeHeight" type="range" min="128" max="8192" step="64" value="512" />
 					<input type="number" SDTarget="negativeHeight" SDType="int" />
 				</div>
 			</div>

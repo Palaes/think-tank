@@ -38,7 +38,7 @@ The macOS bundler can install a `textforge` command that wraps the bundled tool.
 
 ## Files and Settings
 
-TextForge stores its files under `~/ThinkTank/TextForge`.
+TextForge stores its files under `~/ThinkTank/TextForge`. The web server reads `settings.json` from there. The command-line tool runs the stored `textforgerc.tf` and the arguments; it does not load `settings.json`.
 
 ```text
 ~/ThinkTank/TextForge
@@ -48,7 +48,7 @@ TextForge stores its files under `~/ThinkTank/TextForge`.
 └── Scripts
 ```
 
-`settings.json` is optional. It can define variables, channels and named scripts:
+`settings.json` is optional. It can define variables, channels and named scripts for the web server:
 
 ```json
 {
@@ -97,7 +97,7 @@ A channel is a queue of text blocks. The standard channels are:
 - `stdin` is the input text in the web page or standard input in the CLI.
 - `main` is the working text.
 - `stdout` is the final output.
-- `original` is a copy of the input made by the server before the script runs.
+- `original` is a copy of the input made by the web server before the script runs.
 
 A channel name that contains `/` or `.` is a file path in the CLI. The web server only allows its own channels.
 

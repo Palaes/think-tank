@@ -19,11 +19,6 @@ interface ArkSettings {
 	tts?: Partial<TTSSettings>;
 }
 
-interface ArkMeta {
-	arkName: string;
-	description: string;
-}
-
 namespace ArkUtil {
 	const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
 

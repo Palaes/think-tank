@@ -452,24 +452,6 @@ class InputDisabler {
         this.current = group;
         this.updateAll(this.states[group] ?? 0);
     }
-    silenceGroup(group) {
-        if (this.states[group] > 1) {
-            return;
-        }
-        this.states[group] = 1;
-        if (group == this.current) {
-            this.updateAll(this.states[group]);
-        }
-    }
-    wakeGroup(group) {
-        if (this.states[group] > 1) {
-            return;
-        }
-        this.states[group] = 0;
-        if (group == this.current) {
-            this.updateAll(this.states[group]);
-        }
-    }
     disableGroup(group) {
         this.states[group] = 2;
         if (group == this.current) {
@@ -1216,13 +1198,13 @@ var TextUtil;
         if (value.length > sizeLimit) {
             return value
                 .substring(0, sizeLimit)
-                .split(/s+/)
+                .split(/\s+/)
                 .slice(0, -1)
                 .join(" ")
                 .concat("...");
         }
         return value
-            .split(/s+/)
+            .split(/\s+/)
             .join(" ");
     }
     TextUtil.shortifyLineNicely = shortifyLineNicely;
@@ -2165,18 +2147,6 @@ class ContextView {
             });
         }
     }
-    popMessage() {
-        if (this.messages.length) {
-            const lastView = this.messages.pop();
-            lastView.getElement().remove();
-            this.current = this.messages[this.messages.length - 1] ?? null;
-            return lastView.getMessage();
-        }
-        return null;
-    }
-    getContent() {
-        return this.chatContent.innerText;
-    }
     isAtBottom() {
         return Math.abs(this.contentWrapper.scrollTop - this.contentWrapper.scrollHeight + this.contentWrapper.clientHeight) < 10;
     }
@@ -2758,9 +2728,6 @@ class AgoraUI {
                 this.disabler.addInput(button);
             }
         }
-    }
-    getChatMeta() {
-        return this.chatMeta;
     }
     getDisabler() {
         return this.disabler;

@@ -124,6 +124,7 @@ namespace GenMetadata {
 		// reindex. In the future we might keep the original generation as a
 		// nested `original` block of parameters instead.
 		delete (taskData as any).sourceImage;
+		delete (taskData as any).referenceImage;
 	}
 
 	function hasOwnSizeEmbed(taskData: DTHGenParam, width: number, height: number): boolean {

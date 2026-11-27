@@ -1,6 +1,6 @@
 # Agora Developer Description
 
-This is the developer view of Agora: the design, and the code that carries it today. It is based on `Agora-Old-Description.md`, corrected and completed with the current class roles, the current data layout and the path a turn takes through the server. The old document and the old TODO list are kept beside it, untouched. The user-level counterpart is `documents/user/Agora.md`, the open work is collected in `AgoraTODOs.md`, and the terse role list is `ServerClassRoles.md`.
+This is the developer view of Agora: the design, and the code that carries it today. It records the current class roles, the current data layout and the path a turn takes through the server. The user-level counterpart is `documents/user/Agora.md`, the open work is collected in `AgoraTODOs.md`, and the terse role list is `ServerClassRoles.md`.
 
 ## Introduction
 
@@ -29,14 +29,14 @@ The naming has artistic intentionality. While designing the interfaces, "assista
 
 ### Entry, routes and operations
 
-- AgoraServer.ts is the process entry. It initializes AgoraUtil, then starts the HTTP server on port 8091 with the route table. The chat routes are `/api/arks`, `/api/models` (the meta models), `/api/chats`, `/api/settings`, `/api/readContext`, `/api/context`, `/api/create`, `/api/copy`, `/api/removeLastArkMessage`, `/api/removeLastUserMessage`, `/api/memorizeAndDelete`, `/api/memorizeAndClear`, `/api/forgetAndDelete`, `/api/forgetMemories`, `/api/keepAndDelete`, `/api/send` and `/api/abort`. The content routes are under `/api/content/`. The image library is served under `/ui/images/` and the client bundle under `/ui/`. Only the image library is served statically; documents have no route yet. The base models handler is written but not routed.
-- AgoraUtil is the layer between the routes and the machinery: the initializer (the core folders, the workshops, then the periodic wakeup timer), the loaders for chats, Arks, base models and meta models, the chat operations (create, copy), the context operations (read, edit, tail removals for try again and edit last), the memory lifecycle operations (memorizeAndDelete, memorizeAndClear, forgetAndDelete, forgetMemories, keepAndDelete), the settings accessors, the send entry point and the abort. Every mutation of a chat takes that chat's lock here.
+- AgoraServer.ts is the process entry. It initializes AgoraUtil, then starts the HTTP server on port 8091 with the route table. The chat routes are `/api/arks`, `/api/models` (the chat-selectable models), `/api/chats`, `/api/create`, `/api/copy`, `/api/clear`, `/api/delete`, `/api/archive`, `/api/settings`, `/api/context`, `/api/transcript`, `/api/pop`, `/api/send`, `/api/speech`, `/api/listen`, `/api/silence`, `/api/hand` and `/api/abort`. The content routes are under `/api/content/`. The image library is served under `/ui/images/`, the settings pages under `/ui/content/` and the client bundle under `/ui/`. Only the image library is served statically; documents have no static route. The raw model files are edited through `/api/content/model`.
+- AgoraUtil is the layer between the routes and the machinery: the initializer (the core folders, the workshops, then the scheduler timer), the loaders for chats, Arks and models, the chat operations (create, copy, clear, delete, archive), the context operations (read, edit, tail removals for try again and edit last), the settings accessors, the send entry point, the hand raise, the abort and the content-editor wrappers. Every mutation of a chat takes that chat's lock here.
 
 ### The turn
 
-- ProcessUtil is the main chat loop: `sendMessage` calls `createInput`, `processInput`, `addToContext`, `nextSpeaker` and then the generation, and recurses when the Ark hands over to itself. `checkSplit` moves the oldest entries into the archive when the context exceeds `contextLimit`, and `handleEnding` does the same with a larger threshold when a chat is closed. It also forwards the lifecycle calls, `onUpdate`, `onBlock` and `onDelete`, to the workshop hub.
+- ProcessUtil is the main chat loop: `sendMessage` calls `createInput`, `processInput`, `addToContext`, `nextSpeaker` and then the generation, and recurses when the Ark hands over to itself. `checkSplit` moves the oldest entries into the archive when the context passes `minContextSize`, closing a block at `minBlockSize` and keeping at least `minContextCount` messages. `handleEnding` drains the whole remaining context through the same block listeners. It also forwards the lifecycle calls, `onUpdate`, `onBlock` and `onDelete`, to the workshop hub.
 - GenerateUtil expands prompts, converts the stored entries into the transcript the model reads, and runs the generations. `generateMessage` is the reply, `generateMemory` is the condensation of a block, `generateRaw` is the shared call into ChatService. `expandPrompt` resolves the `{{...}}` includes and the four direct names, and adds the thinking preambles. `convertContext` walks the context backwards, so the newest images and documents are the ones read back in full.
-- ParamsUtil builds `CombinedParams`: the merged settings, the merged workshops, the resolved models (`mainSettings`, `smallSettings`, `visionSettings`) and the stream handler. `getCombinedSettings` reads the global settings, the models and the chat settings; `setCurrentArk` folds in the Ark's settings, the chosen meta model and the resolved base models, sanitized against their capability flags.
+- ParamsUtil builds `CombinedParams`: the merged settings, the merged workshops, the resolved models (`main`, `small`, `vision`) and the stream handler. `getCombinedSettings` reads the global settings, the workshops and the chat settings; `getCombinedParams` folds in the Ark's settings and resolves the base models, sanitized against their capability flags.
 
 ### The workshop hub
 
@@ -49,7 +49,7 @@ The naming has artistic intentionality. While designing the interfaces, "assista
 - MemoryUtil is the memory workshop and the memory storage: the per-Ark catalogue and notes, the active memory rewrite on every update, the block condensation on a split, the loading of the memories into the prompt, and the removal paths for a forget or a delete.
 - ChatUtil owns the global settings, the chat folders, the chat metas, and creation, copying and deletion.
 - ArkUtil owns the Ark folders and their settings, which carry the five prompts (chat, clean, document, image, memory) and the Ark's overrides.
-- ModelUtil reads `base-models.json` and `meta-models.json`, resolves a role through the file's `default` entry and the named entry, and sanitizes a model against its capability flags: a model that cannot reason loses its thinking value, and null values are dropped.
+- ModelUtil reads `models.json`, expands the named variants into resolvable model names, resolves a role through the file's `default` entry and the named entry, and sanitizes a model against its capability flags: a model that cannot reason loses its thinking value, and null values are dropped.
 - LibraryUtil is the collection layer: ensuring a library with its settings and catalogue, the index counter and the date-stamped name generator, catalogue entry read, write and remove, and the directory listings used to find folders that carry a `settings.json`.
 - SettingsUtil owns the location registry in `~/.config/think-tank/locations.json`, which maps a logical path to a real one on first use and can be edited to move data elsewhere, plus the read, edit and ensure helpers that always merge a file over its defaults.
 - NodeUtil is the thin wrapper over node's `os`, `path`, `fs`, `http` and `child_process`, so no other class touches node directly. `executeProcess` is what the image workshop uses to run `sips`, `ffmpeg` or `magick`.
@@ -59,18 +59,18 @@ The naming has artistic intentionality. While designing the interfaces, "assista
 
 ### Model and web adapters
 
-- ChatService with ChatAdapter is the chat provider layer. The adapter creates the request body and turns a response line into thinking and content; the service streams both according to the thought mode and checks the abort flag per line. The registered adapters are Ollama, which is also the default, and Mercury.
+- ChatService with ChatAdapter is the chat provider layer. The adapter creates the request body and turns a response line into thinking and content; the service streams both according to the thought mode and checks the abort flag per line. The registered adapters are Ollama, which is also the default, and OpenAI.
 - WebService with WebAdapter is the same shape for search and fetch. The web workshop is its only caller.
 - FetchUtil is the HTTP client behind both, including the by-line and by-chunk stream helpers and the abort check.
 
 ### The workshops
 
 - WebWorkshop provides the four web actions and keeps its settings in a single file, `web-settings.json`, rather than in a folder.
-- ImageWorkshop owns the image library: saving an upload, deriving the model-sized and thumbnail copies, the description call, the check sweep over the library, the images actions, the entry processing and both conversions.
+- ImageWorkshop owns the image library: saving an upload, deriving the large and small copies, the description call, the images actions, the entry processing and both conversions. Its scheduled cleanup is still a stub.
 - DocumentWorkshop is the same shape for documents, without the derived copies.
-- TODOWorkshop owns the category files, the nine todo actions, the wakeup list in its settings, and the report composition.
-- IdeaWorkshop is the beginning of the compost: blocks of conversation are filed into its INBOX as dense transcripts, and a wakeup is scheduled for the organizing step that is not written yet.
-- `CompostWorkshop.ts`, `DreamWorkshop.ts` and `WorkshopService.ts` are empty files, placeholders for the next workshops and for a workshop service.
+- TODOWorkshop owns the category files, the eight todo actions, the reminder schedules, and the report composition.
+- IdeaWorkshop is the beginning of the compost: blocks of conversation are filed into its INBOX as dense transcripts, and a wakeup files and contemplates them.
+- `WorkshopService.ts` is an empty placeholder. `KokoroAdapter.ts` and `VUIAdapter.ts` are empty placeholders too.
 
 ### The web client
 
@@ -79,54 +79,54 @@ The naming has artistic intentionality. While designing the interfaces, "assista
 - ContextView feeds the stream through the `[[...]]` parser, creates the entry views, and keeps the date gap handler for the loaded context.
 - MessageView renders one entry: a message with its header and timestamp, a raw image from its base64, a stored image from its thumbnail, a raw document shortened, and the linkified text otherwise. While a reply streams, it holds back a possible unfinished link.
 - ChatInput owns the message box, the attachments, the send button that becomes a stop button, and the try again, edit last and export actions. `setMessage` restores a removed user message with its attachments.
-- ChatList loads and groups the chats, OptionsView fills the Ark and the meta model selectors, and InputDisabler tracks the per-chat busy state in three values: enabled, silenced and disabled.
-- LinkUtil linkifies text and detects a link that is still arriving, ServerTypes holds the types shared with the server, and SpeachHandler speaks the incoming parts through the browser's speech synthesis. Its name and its file name are misspelled: it speaks, it does not listen.
+- ChatList loads and groups the chats, MenuView fills the Ark and the model selectors, and InputDisabler tracks the per-chat busy state in three values: enabled, silenced and disabled.
+- LinkUtil linkifies text and detects a link that is still arriving, ServerTypes holds the types shared with the server, and SpeechPlayer speaks the incoming parts through the Web Audio API.
 
 ### Build
 
-- `build/agora.server.json` compiles `Source/AgoraServer/AgoraServer.ts` into `server/agora.js`, and `build/agora.web.json` compiles `Source/AgoraWebUI/AgoraWebUI.ts` into `web/agora/agora.js`. Both emit one file, with `module: none` and `///` reference paths doing the linking, so the emit order matters: a class has to be referenced before any class that reads it while loading. `documents/com.agora.server.plist` is the launch agent for the server.
+- `build/agora.server.json` compiles `Source/AgoraServer/AgoraServer.ts` into `server/agora.js`, and `build/agora.web.json` compiles `Source/AgoraWebUI/AgoraWebUI.ts` into `web/agora-ui/main.js`. Both emit one file, with `module: none` and `///` reference paths doing the linking, so the emit order matters: a class has to be referenced before any class that reads it while loading. The plists under `documents/other/` are placeholders for a launch agent.
 
 ## The Workshop Hub in Detail
 
 A workshop is a class that takes one or more of a fixed set of roles. The hub keeps one table per role, so what a workshop can do is readable in one place, and adding a workshop means adding its line to the tables it belongs to.
 
-- settings provider: `getDefaults`, `readSettings` and `editSettings`. All six entries of the hub: web, image, document, todo, idea, memory.
-- prompt provider: `getPromptParts`, returning the parts with a group, a description and the content. All six are registered; every one of them is still an empty stub.
+- settings provider: `readSettings` and `editSettings`. The six entries: web, image, document, todo, idea, dream.
+- prompt provider: `getPromptParts`, returning the parts with a group, a description and the content. The six workshops return their action text, the chat provider returns its chat actions, and the memory provider is still an empty stub.
 - context listener: `onUpdate`, `onBlock`, `onDelete`. Memory and idea.
 - message processor: `processMessage`, which may push new entries into the queue. Actions.
-- image processor: `processImage`, `convertArkImage` and `convertUserImage`. The image workshop.
-- document processor: `processDocument`, `convertArkDocument` and `convertUserDocument`. The document workshop.
+- image processor: `processImage` and `convertArkImage`. The image workshop.
+- document processor: `processDocument` and `convertArkDocument`. The document workshop.
 - result processor: `processResult`. Actions.
-- action provider: `getActions`, returning the same group and name shape the action scanner expects. Web, image, document and todo.
-- wakeup handler: `getSchedule`, returning a list of `{ next, interval, onWakeUp }` where `next` is a `when` string. Image, document, todo, idea and memory.
+- action provider: `getActions`, returning the same group and name shape the action scanner expects. Web, image, document, todo, idea, dream and chat.
+- wakeup handler: a table from the schedule call name to its callback. The hub also holds the stored schedules, one-shot or repeating. Image, document, todo, idea, dream and memory.
 
-Two rules hold the hub together. First, the `enabled` flag in a workshop's merged settings gates exactly its capabilities: its actions, its prompt parts, its context listening and its wakeups. The processing and conversion path is deliberately not gated, so an attachment is still saved, described and read back while the workshop is switched off; the switch decides what the workshop offers, not whether the data is kept. Second, the workshop settings are merged per key, in the order default, the workshop's own settings file, global, chat, Ark, so any layer can override a single field without replacing the whole workshop object.
+Two rules hold the hub together. First, the `enabled` flag in a workshop's merged settings gates exactly its capabilities: its actions, its prompt parts, its context listening and its wakeups. The processing and conversion path is deliberately not gated, so an attachment is still saved, described and read back while the workshop is switched off; the switch decides what the workshop offers, not whether the data is kept. Second, the workshop settings are merged per key, in the order default, the workshop's own settings file, global, Ark, chat, so any layer can override a single field without replacing the whole workshop object.
 
-The schedule side is cooperative. Each wakeup handler answers with the next time it wants to run and a callback. The hub collects the schedules of the enabled workshops, parses `next` back into a time, and runs the due callbacks inside one global lock, so the workshops never race each other. Each callback decides for itself how many intervals have passed since its own last run, moves its own stored time forward, and then does its step. A repeat interval is counted from the item's own time rather than from the previous run, so the phase of a repeating schedule or a repeating TODO never drifts. The timer that drives the whole thing is `wakeUpInterval` in the global settings.
+The schedule side is cooperative. Each workshop stores a `next`, a `repeat` and a callback name. The hub collects the due schedules under one global lock, parses `next` back into a time, advances or drops them, then runs the callbacks after releasing that lock, so a callback does not hold the schedule lock. Each callback decides for itself how many intervals have passed since its own last run, moves its own stored time forward, and then does its step. A repeat interval is counted from the item's own time rather than from the previous run, so the phase of a repeating schedule or a repeating TODO never drifts. The timer that drives the whole thing is `workshop.interval` in the global settings.
 
 ## Settings Resolution
 
 Settings come from five places. The built-in defaults in the code are the floor; a workshop's own settings file sits above them; then the global `settings.json`, the Ark's `settings.json` and the chat's `settings.json` follow, each overriding only the fields it holds, so a chat can override its Ark. Every reader merges the file over the defaults, so a partially written settings file is valid and a missing one simply falls through.
 
-The intended shape of the merged result, kept close to the code:
+The shape the code builds:
 
 ``` text
 settings = {
-	...defaultSettings
+	...workshop settings
 	...globalSettings
 	...arkSettings
 	...chatSettings
-	memorySettings: { ...defaultMemorySettings, ...globalMemorySettings, ...arkMemorySettings, ...chatMemorySettings }
-	workshopSettings: { ...defaultWorkshopSettings, ...globalWorkshopSettings, ...arkWorkshopSettings, ...chatWorkshopSettings }
 }
 
-metaSettings = metaModels[metaModel]
-smallSettings = baseModels[metaSettings.smallModel]
-visionSettings = baseModels[metaSettings.visionModel]
-mainSettings = { ...baseModels[metaSettings.mainModel], ...settings }
+model = {
+	...defaultModel
+	...models[default]
+	...models[modelName]
+	...settings.generate
+}
 ```
 
-Today the workshops arrive in a `workshops` key on the global, chat and Ark settings, merged per workshop rather than in a separate `workshopSettings` object, and the memory mode lives among the ordinary settings rather than in a `memorySettings` block. The meta model is merged below the settings layers, so anything a chat or an Ark sets wins over the meta model, and the three role settings are then resolved from the base models with the whole merged settings laid over them, and sanitized so that a model is only asked for what it can do.
+The workshops arrive as their own sections on the global, chat and Ark settings, merged per workshop. The chat layer is applied last, so a chat can override its Ark. `ModelUtil.resolve` then lays `settings.generate` over the named model and sanitizes the result, so a model is only asked for what it can do.
 
 ## A Turn, End to End
 
@@ -150,13 +150,13 @@ To the page:
 [[message role=role name=name time=milliseconds]]
 content
 
-[[data type=image name=name]]
+[[image name=name]]
 content
 
-[[data type=document name=name]]
+[[document name=name]]
 content
 
-[[data type=result source=group]]
+[[message role=env name=group-action time=milliseconds]]
 content
 
 [[message role=info]]
@@ -171,13 +171,13 @@ To the model, the same shapes appear inside the user role:
 [[author=name date=date time=time]]
 content
 
-[[data type=image name=name]]
+[[image name=name]]
 description or image
 
-[[data type=document name=name]]
+[[document name=name]]
 document text
 
-[[data type=result source=group]]
+[[author=env source=name date=date time=time]]
 content
 ```
 
@@ -195,7 +195,7 @@ Agora
 │   └── <Ark>
 │       ├── settings.json    the five prompts, memory mode, model overrides, workshops
 │       ├── ChatPrompt.md    the persona, with {{...}} includes
-│       ├── memory.json      the memory catalogue
+│       ├── catalogue.json   the memory catalogue
 │       └── Memories
 │           ├── active-<chatID>.txt
 │           └── <id>.txt
@@ -207,21 +207,28 @@ Agora
 ├── Images
 │   ├── settings.json        the upload and converter settings
 │   ├── catalogue.json       time, ext, short, long per image
-│   ├── <id>-Full.<ext>      the original
-│   ├── <id>-LLM.png         the model-sized copy
-│   └── <id>-Thumb.jpeg      the display copy
+│   ├── Images
+│   │   ├── <name>.original.<ext>  the original
+│   │   ├── <name>.large.<ext>     the model-sized copy
+│   │   └── <name>.small.<ext>     the display copy
 ├── Documents
 │   ├── settings.json
 │   ├── catalogue.json
-│   └── <id>.<ext>
+│   └── Documents
+│       └── <name>.<ext>
 ├── TODOs
 │   ├── settings.json        the wakeup list
 │   └── <category>.txt       one item per line, "- " open, "+ " done
 └── Ideas
     ├── settings.json
     ├── catalogue.json
-    └── INBOX
-        └── <id>.txt
+    ├── INBOX
+    │   └── <id>.txt
+    └── <Idea>
+        ├── catalogue.json
+        ├── description.txt
+        ├── summary.txt
+        └── <entry>.txt
 ```
 
 The shapes that move through the system:
@@ -231,8 +238,8 @@ The shapes that move through the system:
 - an image or document catalogue entry is `{ time, ext, short, long }`.
 - a memory catalogue entry is `{ source, short, start, end, weight }`.
 - a TODO item is one line with `@id=`, `@due=`, `@remind=` and `@repeat=`, plus the leading mark that says whether it is open or done.
-- the global settings hold `lastIndex`, `userName`, `arkName`, `metaModel`, `thought`, `blockSize`, `contextLimit`, `wakeUpInterval`, `resultMode`, `memoryMode` and the optional `workshops`.
-- the chat settings hold the title and the timestamps plus any optional override, and the Ark settings hold the five prompts plus its own overrides.
+- the global settings hold `lastIndex`, `process`, `generate`, `memory`, `actions`, `workshop` and `tts`. A chat or an Ark overrides any of those sections key by key.
+- the chat settings hold the title and the timestamps plus any optional override, and the Ark settings hold the per-section overrides; the Ark's prompts are Markdown files beside its settings.
 
 What an attachment looks like at each step of its life:
 
@@ -252,7 +259,7 @@ Memory belongs to the Ark, not to the chat, and it has three layers of life.
 
 The active layer is a projection, not a conclusion. Every update keeps an `active-<chatID>` catalogue entry as a reference to the chat, without copying the context. On recall only the newest `activeLimit` references are read; each source chat's active context passes through the minimal template with `activeEntries` entries, `activeLines` lines and `activeLength` characters. This costs no model call.
 
-The frozen layer is condensation. When the active context crosses `contextLimit`, the oldest entries move into the chat's `archive.json` and the block is handed to the main model with the memory prompt. The answer has a short line, a tags line, a weight and the note body. The short line, the covered time range, the source chat and the weight are filed in the Ark's `memory.json`, and the body is written beside it in `Memories`. The tags line is parsed but currently dropped.
+The frozen layer is condensation. When the active context crosses `contextLimit`, the oldest entries move into the chat's `archive.json` and the block is handed to the main model with the memory prompt. The answer has a short line, a tags line, a weight and the note body. The short line, the covered time range, the source chat and the weight are filed in the Ark's `catalogue.json`, and the body is written beside it in `Memories`. The tags line is parsed but currently dropped.
 
 The prompt layer is injection. At generation time every memory of the Ark except the current chat's active one is concatenated under the `MEMORIES` heading, each prefixed with its source chat and the time range it covers, so the Ark reads its own past as narration rather than as replayed transcript. The memory mode decides how far this goes: `enabled` reads and writes, `readonly` reads but does not write, `disabled` also leaves the memories out of the prompt.
 
@@ -381,7 +388,5 @@ Symmetric, everybody is a user: the system describes the conversation between th
 
 - `documents/user/Agora.md` is the same system told to a user.
 - `AgoraTODOs.md` collects the open work.
-- `Agora-Old-Description.md` and `Agora-Old-TODO.md` are the originals this document and the TODO list come from.
 - `ServerClassRoles.md` is the terse class role list.
 - `StreamInterface.md` has the stream markers and the parser mechanism.
-- `TypeScriptStyle.md` and `EvolvingInstructions.md` are the working style of the project.

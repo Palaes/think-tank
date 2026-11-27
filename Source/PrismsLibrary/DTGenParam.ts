@@ -50,11 +50,9 @@ interface DTHGenParam {
 	clip_skip?: number;
 	clip_weight?: number;
 	zero_negative_prompt?: boolean;
-	// image_guidance_scale?: number;
 	// postprocess
 	upscaler?: string;
 	upscaler_scale?: number,
-	// face_restoration?: string;
 	// SDXL
 	custom_size_embed?: boolean;
 	original_width?: number;
@@ -77,10 +75,6 @@ interface DTHGenParam {
 	start_frame_guidance?: number;
 	guiding_frame_noise?: number;
 	motion_scale?: number
-	// Cascade
-	// stage_2_steps?: number;
-	// stage_2_guidance?: number;
-	// stage_2_shift?: number;
 	// tiling
 	tiled_decoding?: boolean;
 	decoding_tile_width?: number;
@@ -91,7 +85,6 @@ interface DTHGenParam {
 	diffusion_tile_height?: number;
 	diffusion_tile_overlap?: number;
 	// unknown
-	// id?: number;
 	image_prior_steps?: number;
 	negative_prompt_for_image_prior?: boolean;
 }
@@ -103,9 +96,7 @@ const defaultDTHGenParam: DTHGenParam = {
 	batch_count: 1,
 	batch_size: 1,
 	seed_mode: "Scale Alike",
-	// seed: 0,
 	// models
-	// model: null,
 	refiner_model: null,
 	refiner_start: 0.5,
 	loras: [],
@@ -130,11 +121,9 @@ const defaultDTHGenParam: DTHGenParam = {
 	clip_skip: 1,
 	clip_weight: 1,
 	zero_negative_prompt: false,
-	// image_guidance_scale: 1.5,
 	// postprocess
 	upscaler: null,
 	upscaler_scale: 1,
-	// face_restoration: null,
 	// SDXL
 	original_width: 512,
 	original_height: 512,
@@ -156,10 +145,6 @@ const defaultDTHGenParam: DTHGenParam = {
 	start_frame_guidance: 1,
 	guiding_frame_noise: 0.02,
 	motion_scale: 127,
-	// Cascade
-	// stage_2_steps: 10,
-	// stage_2_guidance: 1,
-	// stage_2_shift: 1,
 	// tiling
 	tiled_decoding: false,
 	decoding_tile_width: 768,
@@ -170,7 +155,6 @@ const defaultDTHGenParam: DTHGenParam = {
 	diffusion_tile_height: 1536,
 	diffusion_tile_overlap: 256,
 	// unknown
-	// id: 0,
 	image_prior_steps: 5,
 	negative_prompt_for_image_prior: true
 };
@@ -270,12 +254,10 @@ interface DTSGenParam {
 
 const defaultDTSGenParam: DTSGenParam = {
 	// generation
-	// seed: 0,
 	seedMode: 2,
 	batchCount: 1,
 	batchSize: 1,
 	// models
-	// model: null,
 	refinerModel: null,
 	refinerStart: 0.5,
 	loras: [],
@@ -340,7 +322,6 @@ const defaultDTSGenParam: DTSGenParam = {
 	diffusionTileHeight: 1536,
 	diffusionTileOverlap: 256,
 	// unknown
-	// id: 0,
 	imagePriorSteps: 5,
 	negativePromptForImagePrior: true
 };

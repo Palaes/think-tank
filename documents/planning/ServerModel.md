@@ -24,8 +24,8 @@ Settings are layered in this order:
 code defaults
   < workshop or library settings file
   < global settings
-  < chat settings
   < Ark settings
+  < chat settings
 ```
 
 A read merges the file over the defaults. A write merges a patch over the file. Missing files fall through to defaults.
@@ -76,7 +76,7 @@ Long-running work is persisted, then executed by an ephemeral worker.
 Restart rules:
 
 - A queued job that has not started remains queued.
-- A job that was `ongoing` when the process stopped cannot still be running. On startup it should become `pending` again, or `error` with a clear reason. It must not stay `ongoing` forever.
+- A job that was `ongoing` when the process stopped cannot still be running. On startup it becomes `pending` again and is put back into the queue. It must not stay `ongoing` forever.
 - A completed job remains completed.
 - Abort controllers are gone after restart. No client may assume it can abort a generation that started in a previous process.
 

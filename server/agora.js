@@ -1648,6 +1648,7 @@ var LibraryUtil;
                 result.push(folder);
             }
         }
+        result.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
         return result;
     }
     LibraryUtil.listFoldersWithSettings = listFoldersWithSettings;
@@ -1899,13 +1900,13 @@ var TextUtil;
         if (value.length > sizeLimit) {
             return value
                 .substring(0, sizeLimit)
-                .split(/s+/)
+                .split(/\s+/)
                 .slice(0, -1)
                 .join(" ")
                 .concat("...");
         }
         return value
-            .split(/s+/)
+            .split(/\s+/)
             .join(" ");
     }
     TextUtil.shortifyLineNicely = shortifyLineNicely;
@@ -2004,7 +2005,7 @@ var ContextUtil;
         gapHandler: null,
         lineLength: Infinity,
         lineCount: Infinity,
-        delimeter: "\n",
+        delimiter: "\n",
         date: null,
         time: null,
         user: "[[message role=user name={{name}} time={{epoch}}]]\n{{content}}",
@@ -2018,7 +2019,7 @@ var ContextUtil;
         gapHandler: null,
         lineLength: Infinity,
         lineCount: Infinity,
-        delimeter: "\n",
+        delimiter: "\n",
         date: " date={{date}}",
         time: " time={{time}}",
         user: "[[author={{name}}{{date}}{{time}}]]\n{{content}}",
@@ -2032,7 +2033,7 @@ var ContextUtil;
         gapHandler: null,
         lineLength: Infinity,
         lineCount: Infinity,
-        delimeter: "\n\n",
+        delimiter: "\n\n",
         date: "\n{{date}}",
         time: "\n{{time}}",
         user: "Message from {{name}}:{{date}}{{time}}\n\n{{content}}",
@@ -2046,7 +2047,7 @@ var ContextUtil;
         gapHandler: null,
         lineLength: 200,
         lineCount: 2,
-        delimeter: "\n",
+        delimiter: "\n",
         date: null,
         time: null,
         user: "{{name}}:\n{{content}}",
@@ -2103,7 +2104,7 @@ var ContextUtil;
         for (const entry of context) {
             result.push(entryToText(entry, template));
         }
-        return result.slice(-limit).join(template.delimeter);
+        return result.slice(-limit).join(template.delimiter);
     }
     ContextUtil.contextToText = contextToText;
     function entryToText(entry, template) {
@@ -2145,8 +2146,8 @@ var ContextUtil;
     function getReportArk(entry, name, ending) {
         if (entry.type == "message") {
             if (entry.role == "env") {
-                if (entry.name == "name") {
-                    if (entry.content.endsWith(ending) == false) {
+                if (entry.name == name) {
+                    if (entry.content.endsWith(ending)) {
                         return entry.content.slice(0, -ending.length);
                     }
                 }
@@ -2529,15 +2530,6 @@ var TopicMatcher;
         return scoreTerms(toTerms(text1), toTerms(text2));
     }
     TopicMatcher.scorePair = scorePair;
-    function scoreTexts(reference, texts) {
-        const terms = toTerms(reference);
-        const result = [];
-        for (const text of texts) {
-            result.push(scoreTerms(terms, toTerms(text)));
-        }
-        return result;
-    }
-    TopicMatcher.scoreTexts = scoreTexts;
     function scoreMemories(reference, entries, now = Date.now()) {
         let minWeight = Infinity;
         let maxWeight = -Infinity;
@@ -2557,55 +2549,6 @@ var TopicMatcher;
         return result;
     }
     TopicMatcher.scoreMemories = scoreMemories;
-    function scoreBlock(block) {
-        const parts = [];
-        for (const entry of block) {
-            parts.push(toTerms(entry.type == "message" ? entry.content : ""));
-        }
-        const prefixes = [];
-        let prefix = {};
-        for (const part of parts) {
-            prefixes.push(prefix);
-            prefix = mergeTerms(prefix, part);
-        }
-        const suffixes = [];
-        let suffix = {};
-        for (let i = parts.length - 1; i >= 0; --i) {
-            suffix = mergeTerms(suffix, parts[i]);
-            suffixes[i] = suffix;
-        }
-        const result = [];
-        for (let i = 1; i < block.length; ++i) {
-            const score = scoreTerms(prefixes[i], suffixes[i]);
-            result.push(Math.max(0, 1 - score));
-        }
-        return result;
-    }
-    TopicMatcher.scoreBlock = scoreBlock;
-    function select(reference, entries, count) {
-        const texts = [];
-        for (const entry of entries) {
-            texts.push(entry.short ?? "");
-        }
-        const scores = scoreTexts(reference, texts);
-        const ranked = [];
-        for (let i = 0; i < entries.length; ++i) {
-            const weight = entries[i].weight ?? 5;
-            ranked.push({ entry: entries[i], rank: weight * scores[i] });
-        }
-        ranked.sort((a, b) => b.rank - a.rank);
-        const result = [];
-        const limit = Math.max(0, Math.floor(count));
-        for (const item of ranked) {
-            if (result.length >= limit) {
-                break;
-            }
-            result.push(item.entry);
-        }
-        result.sort((a, b) => a.start - b.start);
-        return result;
-    }
-    TopicMatcher.select = select;
     function selectMemories(reference, entries, time, expandedThreshold, expandedMin, expandedMax, shortThreshold, shortMin, shortMax) {
         const scores = scoreMemories(reference, entries, time);
         const ranked = [];
@@ -2629,14 +2572,6 @@ var TopicMatcher;
         return { shorts, expanded };
     }
     TopicMatcher.selectMemories = selectMemories;
-    function selectVar1(reference, entries, time) {
-        return selectMemories(reference, entries, time, 0.9, 10, 30, 0.5, 100, 300);
-    }
-    TopicMatcher.selectVar1 = selectVar1;
-    function selectVar2(reference, entries, time) {
-        return selectMemories(reference, entries, time, 0.8, 15, 25, 0.3, 150, 250);
-    }
-    TopicMatcher.selectVar2 = selectVar2;
     function selectMemoriesFor(activeContext, memories, shortMax = 300, longMax = 30) {
         const parts = [];
         const first = Math.max(0, activeContext.length - referenceEntries);
@@ -2646,27 +2581,6 @@ var TopicMatcher;
         return selectMemories(parts.join("\n"), memories, Date.now(), 0.9, 10, longMax, 0.5, 100, shortMax);
     }
     TopicMatcher.selectMemoriesFor = selectMemoriesFor;
-    function split(block, minSize, maxSize) {
-        const limits = scoreBlock(block);
-        let size = 0;
-        let best = -1;
-        let bestScore = 0;
-        for (let i = 1; i < block.length; ++i) {
-            const entry = block[i - 1];
-            if (entry.type == "message" && (entry.role == "user" || entry.role == "ark")) {
-                size += entry.content.length;
-            }
-            if (size < minSize || size > maxSize) {
-                continue;
-            }
-            if (best < 0 || limits[i - 1] > bestScore) {
-                best = i;
-                bestScore = limits[i - 1];
-            }
-        }
-        return best;
-    }
-    TopicMatcher.split = split;
     function toTerms(text) {
         const result = {};
         const words = (text ?? "").toLowerCase().match(/[a-z0-9']+/g) ?? [];
@@ -2723,13 +2637,6 @@ var TopicMatcher;
             }
             result.push(item);
             used.add(item.index);
-        }
-        return result;
-    }
-    function mergeTerms(terms, addition) {
-        const result = { ...terms };
-        for (const term in addition) {
-            result[term] = (result[term] ?? 0) + addition[term];
         }
         return result;
     }
@@ -3640,6 +3547,10 @@ View an image by name:
     }
     async function removeImage(name) {
         const entry = await LibraryUtil.getEntry(ImageWorkshop.cataloguePath, name);
+        if (entry == null) {
+            await LibraryUtil.removeEntry(ImageWorkshop.cataloguePath, name);
+            return name;
+        }
         const files = getFileNames(name, entry.ext);
         await removeFile(files.original);
         await removeFile(files.large);
@@ -6166,8 +6077,8 @@ var DreamWorkshop;
         interval: "1d",
         memoryCount: 5,
         sentenceCount: 3,
-        reducePrompt: "Reduce these fragments into short associative notes, plain text, no formatting.\n\n{{sentences}}",
-        dreamPrompt: "Write a dream from these bits and pieces, plain text, no formatting.\n\nBITS AND PIECES:\n{{fragments}}"
+        reducePrompt: "Reduce input into nouns or sentence fragments, plain text, no formatting.\n\nSENTENCES:\n{{sentences}}",
+        dreamPrompt: "Write a dream from these bits and pieces, plain text, no formatting.\n\nFRAGMENTS:\n{{fragments}}"
     };
     function getActions(params) {
         if (params.dream.enabled) {
@@ -7032,25 +6943,12 @@ var GenerateUtil;
     }
     GenerateUtil.createModelPart = createModelPart;
 })(GenerateUtil || (GenerateUtil = {}));
-var ProcessAlt;
-(function (ProcessAlt) {
-    function remember() {
-    }
-    function forget() {
-    }
-    function update() {
-    }
-    function sendMessage() {
-    }
-    function replyMessage() {
-    }
-})(ProcessAlt || (ProcessAlt = {}));
 var ProcessUtil;
 (function (ProcessUtil) {
     ProcessUtil.defaultSettings = {
         userName: "User",
         arkName: "Nemo",
-        urgempt: `Score how urgently each participant should respond next.\n\nMemories:\n{{memories}}\n\nChat:\n{{chat}}\n\nOutput format:\n{{FIELDS}}`,
+        urgency: `Score how urgently each participant should respond next.\n\nMemories:\n{{memories}}\n\nChat:\n{{chat}}\n\nOutput format:\n{{FIELDS}}`,
         useClock: true,
         useArchive: true,
         minContextCount: 5,
@@ -7381,7 +7279,7 @@ Leave the chat (arks only):
             }
             const model = ModelUtil.resolve(params, params.generate.smallModel);
             const handler = new AgoraStreamer(`${params.chatID}.urgency`, null);
-            const prompt = await GenerateUtil.expandPrompt(params, params.process.urgempt, fields);
+            const prompt = await GenerateUtil.expandPrompt(params, params.process.urgency, fields);
             const content = await buildUrgencyContent(params, context);
             const values = await GenerateUtil.generateFields({ ...params, handler }, model, prompt, [{ role: "user", content }], fields);
             console.warn("Urgencies:", values);
@@ -7415,7 +7313,7 @@ Leave the chat (arks only):
             ...ContextUtil.archiveTemplate,
             lineCount: 3,
             lineLength: 200,
-            delimeter: "\n",
+            delimiter: "\n",
             user: "{{name}}:\n{{content}}",
             ark: "{{name}}:\n{{content}}",
             env: "Result:\n{{content}}"

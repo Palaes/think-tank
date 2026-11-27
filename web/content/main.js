@@ -212,13 +212,13 @@ var TextUtil;
         if (value.length > sizeLimit) {
             return value
                 .substring(0, sizeLimit)
-                .split(/s+/)
+                .split(/\s+/)
                 .slice(0, -1)
                 .join(" ")
                 .concat("...");
         }
         return value
-            .split(/s+/)
+            .split(/\s+/)
             .join(" ");
     }
     TextUtil.shortifyLineNicely = shortifyLineNicely;

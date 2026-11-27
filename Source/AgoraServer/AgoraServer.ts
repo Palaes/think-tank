@@ -94,7 +94,7 @@ namespace AgoraServer {
 		if (requestData.chatID) {
 			if (requestData.messages == null) {
 				if (requestData.index == null) {
-					return AgoraUtil.readContext(requestData.chatID)
+					return AgoraUtil.readContext(requestData.chatID);
 				}
 			}
 			return AgoraUtil.editContext(requestData.chatID, requestData.index ?? Infinity, requestData.messages || []);

@@ -49,7 +49,7 @@ namespace AgoraUtil {
 			} else {
 				await ProcessUtil.forget(params);
 			}
-			// maybe this should be optimized
+			// TODO: Optimize this.
 			await ChatUtil.clearChat(chatID);
 			await ProcessUtil.update(params);
 		} finally {
@@ -69,7 +69,7 @@ namespace AgoraUtil {
 			} else {
 				await ProcessUtil.forget(params);
 			}
-			// maybe this should be optimized
+			// TODO: Optimize this.
 			await ChatUtil.clearChat(chatID);
 			await ProcessUtil.update(params);
 			await ChatUtil.deleteChat(chatID);

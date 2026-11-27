@@ -438,11 +438,6 @@ Cancel a reminder:
 
 	export function buildContent(messages: string[], todos: string): string {
 		const reminder = TODOWorkshop.buildReminder(messages);
-		// let request = "";
-		// if (reminder || todos) {
-		// 	request = "Please remind the user about these in your natural style.";
-		// }
-		// const parts = [ reminder, todos, request ];
 		const parts = [ reminder, todos ];
 		return parts.filter(part => part).join("\n\n");
 	}

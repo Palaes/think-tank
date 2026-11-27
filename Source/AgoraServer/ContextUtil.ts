@@ -20,7 +20,7 @@ interface TranscriptTemplate {
 	gapHandler: DateGapHandler;
 	lineLength: number;
 	lineCount: number;
-	delimeter: string;
+	delimiter: string;
 	date: string;
 	time: string;
 	user: string;
@@ -38,7 +38,7 @@ namespace ContextUtil {
 		gapHandler: null,
 		lineLength: Infinity,
 		lineCount: Infinity,
-		delimeter: "\n",
+		delimiter: "\n",
 		date: null,
 		time: null,
 		user: "[[message role=user name={{name}} time={{epoch}}]]\n{{content}}",
@@ -53,7 +53,7 @@ namespace ContextUtil {
 		gapHandler: null,
 		lineLength: Infinity,
 		lineCount: Infinity,
-		delimeter: "\n",
+		delimiter: "\n",
 		date: " date={{date}}",
 		time: " time={{time}}",
 		user: "[[author={{name}}{{date}}{{time}}]]\n{{content}}",
@@ -68,7 +68,7 @@ namespace ContextUtil {
 		gapHandler: null,
 		lineLength: Infinity,
 		lineCount: Infinity,
-		delimeter: "\n\n",
+		delimiter: "\n\n",
 		date: "\n{{date}}",
 		time: "\n{{time}}",
 		user: "Message from {{name}}:{{date}}{{time}}\n\n{{content}}",
@@ -83,7 +83,7 @@ namespace ContextUtil {
 		gapHandler: null,
 		lineLength: 200,
 		lineCount: 2,
-		delimeter: "\n",
+		delimiter: "\n",
 		date: null,
 		time: null,
 		user: "{{name}}:\n{{content}}",
@@ -141,7 +141,7 @@ namespace ContextUtil {
 		for (const entry of context) {
 			result.push(entryToText(entry, template));
 		}
-		return result.slice(-limit).join(template.delimeter);
+		return result.slice(-limit).join(template.delimiter);
 	}
 
 	export function entryToText(entry: ContextEntry, template: TranscriptTemplate): string {
@@ -178,13 +178,13 @@ namespace ContextUtil {
 			.trim();
 	}
 
-	// new functions
+	// TODO: Review these new functions.
 
 	export function getReportArk(entry: ContextEntry, name: string, ending: string): string {
 		if (entry.type == "message") {
 			if (entry.role == "env") {
-				if (entry.name == "name") {
-					if (entry.content.endsWith(ending) == false) {
+				if (entry.name == name) {
+					if (entry.content.endsWith(ending)) {
 						return entry.content.slice(0, -ending.length);
 					}
 				}

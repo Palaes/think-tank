@@ -3,6 +3,8 @@
 /// <reference path="../Common/ServerUtil.ts" />
 /// <reference path="../PrismsLibrary/ImageMetadata.ts" />
 /// <reference path="../PrismsLibrary/GenMetadata.ts" />
+/// <reference path="../PrismsLibrary/PNGCodec.ts" />
+/// <reference path="../PrismsLibrary/ColorFix.ts" />
 /// <reference path="../Adapters/ImageGenService.ts" />
 /// <reference path="../Adapters/ImageSRService.ts" />
 /// <reference path="../Adapters/DTHTTPAdapter.ts" />
@@ -13,14 +15,8 @@
 /// <reference path="../PrismsWebUI/SDCommandEngine.ts" />
 /// <reference path="./Types.ts" />
 /// <reference path="./Constants.ts" />
+/// <reference path="./ThumbnailUtil.ts" />
 
-
-
-// ============================================================================
-// Configuration
-// ============================================================================
-
-// Parse command line arguments
 let serverPort = DEFAULT_SERVER_PORT;
 let targetPort = DEFAULT_TARGET_PORT;
 
@@ -33,29 +29,23 @@ for (let i = 0; i < process.argv.length; i++) {
 	}
 }
 
-// Paths
 const serverPath = `./server`;
 const webPath = `./web/prisms`;
 
 const defaultsFilePath = `${serverPath}/${DEFAULTS_FILE}`;
 const settingsFilePath = `${resultsPath}/${SETTINGS_FILE}`;
 
-// Target URLs
 const targetBaseURL = `http://127.0.0.1:${targetPort}`;
 
-// ============================================================================
-// File Operations
-// ============================================================================
+async function initialize(): Promise<void> {
+	await ThumbnailUtil.detectCommand();
 
-function initialize(): void {
-	// Ensure results directory exists
 	try {
 		NodeUtil.makeDirSync(resultsPath, { recursive: true });
 	} catch (e) {
 		// Directory may already exist
 	}
 
-	// Copy defaults to settings if doesn't exist
 	if (!NodeUtil.fs.existsSync(settingsFilePath)) {
 		try {
 			const defaults = NodeUtil.readFileSync(defaultsFilePath, ENCODING);
@@ -90,6 +80,15 @@ function formatImageFileName(ID: number): string {
 	return `${formatImageIndex(ID, IMAGE_DIGITS)}${IMAGE_SUFFIX}`;
 }
 
+// The gallery thumbnail of an image, named after it.
+function getThumbnailFileName(fileName: string): string {
+	const dot = fileName.lastIndexOf('.');
+	if (dot < 0) {
+		return `${fileName}${THUMBNAIL_SUFFIX}`;
+	}
+	return `${fileName.substring(0, dot)}${THUMBNAIL_SUFFIX}`;
+}
+
 function getSourceFilePath(sourceImage: string): string {
 	return `${resultsPath}/${sourceImage}`;
 }
@@ -110,6 +109,15 @@ function moveImage(source: string, entry: ServerGenData, target: string, targetI
 		return false;
 	}
 	return renameImageFile(source, fileName, target, formatImageFileName(targetID));
+}
+
+// The thumbnail travels with its image, a missing one is not an error.
+function moveThumbnail(source: string, entry: ServerGenData, target: string, targetID: number): boolean {
+	const fileName = getImageFileName(entry);
+	if (fileName == null) {
+		return false;
+	}
+	return renameImageFile(source, getThumbnailFileName(fileName), target, getThumbnailFileName(formatImageFileName(targetID)));
 }
 
 // Rename one image file, false when the source is missing or the target is taken.
@@ -146,8 +154,8 @@ async function listUpscalers(): Promise<string[]> {
 	return ImageSRService.listModels({
 		APIType: "resrgan",
 		APIHost: "",
-		APITool: ESRGAN_PATH,
-		modelsPath: ESRGAN_MODELS_PATH
+		APITool: ESRGAN_TOOL,
+		modelsPath: ESRGAN_MODELS
 	});
 }
 
@@ -181,10 +189,6 @@ function writeHistory(path: string, history: ServerGenData[]): void {
 function flattenJSON(value: any): string {
 	const lines = JSON.stringify(value, null, "\t").split("\n");
 	return lines.map(line => line.trim()).join(" ");
-}
-
-function saveHistory(project: string, history: ServerGenData[]): void {
-	writeHistory(getHistoryFilePath(project), history);
 }
 
 function readQueue(): GenJob[] {
@@ -262,22 +266,6 @@ function findGen(history: ServerGenData[], ID: number): ServerGenData {
 	return null;
 }
 
-// Append a pending image to the project catalogue, under the file lock.
-async function appendGen(project: string, taskData: TaskData): Promise<ServerGenData> {
-	const path = getHistoryFilePath(project);
-	const lock = await FileUtil.lock(path);
-	try {
-		const history = readHistory(path);
-		const entry: ServerGenData = { ID: getNextID(project, history), status: "pending", taskData };
-		history.push(entry);
-		writeHistory(path, history);
-		return entry;
-	} finally {
-		lock.release();
-	}
-}
-
-// Edit one catalogue item by ID, under the file lock.
 async function updateGen(project: string, ID: number, patch: Partial<ServerGenData>): Promise<void> {
 	const path = getHistoryFilePath(project);
 	const lock = await FileUtil.lock(path);
@@ -293,7 +281,6 @@ async function updateGen(project: string, ID: number, patch: Partial<ServerGenDa
 	}
 }
 
-// Drop one catalogue item by ID, under the file lock.
 async function removeGen(project: string, ID: number): Promise<void> {
 	const path = getHistoryFilePath(project);
 	const lock = await FileUtil.lock(path);
@@ -305,20 +292,6 @@ async function removeGen(project: string, ID: number): Promise<void> {
 	}
 }
 
-// Append a job to the global queue, under the file lock.
-async function appendJob(job: GenJob): Promise<void> {
-	const path = getQueueFilePath();
-	const lock = await FileUtil.lock(path);
-	try {
-		const queue = readQueue();
-		queue.push(job);
-		FileUtil.writeJSONSync(path, queue);
-	} finally {
-		lock.release();
-	}
-}
-
-// Append a batch of pending images to the project catalogue, under one lock.
 async function appendGens(project: string, taskDatas: TaskData[]): Promise<ServerGenData[]> {
 	const path = getHistoryFilePath(project);
 	const lock = await FileUtil.lock(path);
@@ -337,7 +310,6 @@ async function appendGens(project: string, taskDatas: TaskData[]): Promise<Serve
 	}
 }
 
-// Append a batch of jobs to the global queue, under one lock.
 async function appendJobs(jobs: GenJob[]): Promise<void> {
 	const path = getQueueFilePath();
 	const lock = await FileUtil.lock(path);
@@ -356,6 +328,31 @@ async function removeJobs(keep: (job: GenJob) => boolean): Promise<void> {
 	const lock = await FileUtil.lock(path);
 	try {
 		FileUtil.writeJSONSync(path, readQueue().filter(keep));
+	} finally {
+		lock.release();
+	}
+}
+
+async function removeJobIDs(project: string, IDs: Set<number>): Promise<void> {
+	const path = getQueueFilePath();
+	const lock = await FileUtil.lock(path);
+	try {
+		const queue = readQueue();
+		const result: GenJob[] = [];
+		for (const job of queue) {
+			if (job.project != project) {
+				result.push(job);
+				continue;
+			}
+			const remaining = getJobIDs(job).filter(id => IDs.has(id) == false);
+			if (remaining.length == 0) {
+				continue;
+			}
+			job.IDs = remaining;
+			delete job.ID;
+			result.push(job);
+		}
+		FileUtil.writeJSONSync(path, result);
 	} finally {
 		lock.release();
 	}
@@ -382,30 +379,45 @@ function saveImage(project: string, ID: number, base64Data: string): string {
 	const buffer = Buffer.from(base64Data, 'base64');
 	const path = getImageFilePath(project, ID);
 	NodeUtil.writeFileSync(path, buffer);
-	// Return image name with cache buster
 	return formatImageName(ID);
 }
 
-// Remove the image a generation wrote under this ID.
-function removeImage(project: string, ID: number): void {
+// The scaled copy the gallery shows instead of the full image.
+async function saveThumbnail(project: string, fileName: string): Promise<void> {
+	const sourcePath = `${getProjectPath(project)}/${fileName}`;
+	if (!NodeUtil.fs.existsSync(sourcePath)) {
+		return;
+	}
+	const thumbnailPath = `${getProjectPath(project)}/${getThumbnailFileName(fileName)}`;
 	try {
-		NodeUtil.removeSync(getImageFilePath(project, ID));
-	} catch (e) {
-		// File may not exist
+		await ThumbnailUtil.convertImage(sourcePath, thumbnailPath);
+	} catch (error) {
+		console.warn(`unable to make the thumbnail of ${sourcePath}`, error);
 	}
 }
 
-// Remove the image a catalogue entry refers to, whatever index it sits at.
-function removeEntryImage(project: string, entry: ServerGenData): void {
-	const fileName = getImageFileName(entry);
-	if (fileName == null) {
-		return;
-	}
+// Remove one file of a project, a missing one is not an error.
+function removeProjectFile(project: string, fileName: string): void {
 	try {
 		NodeUtil.removeSync(`${getProjectPath(project)}/${fileName}`);
 	} catch (e) {
 		// File may not exist
 	}
+}
+
+function removeImage(project: string, ID: number): void {
+	removeProjectFile(project, formatImageFileName(ID));
+	removeProjectFile(project, getThumbnailFileName(formatImageFileName(ID)));
+}
+
+// Remove the images a catalogue entry refers to, whatever index it sits at.
+function removeEntryImage(project: string, entry: ServerGenData): void {
+	const fileName = getImageFileName(entry);
+	if (fileName == null) {
+		return;
+	}
+	removeProjectFile(project, fileName);
+	removeProjectFile(project, getThumbnailFileName(fileName));
 }
 
 // Rewrite the generation metadata stored inside the image of an entry.
@@ -459,11 +471,6 @@ function getProject(requestData: any): string {
 	return requestData?.project || 'main';
 }
 
-// ============================================================================
-// Prompt Unrolling
-// ============================================================================
-
-// Read the settings, falling back to the defaults file.
 function readSettings(): any {
 	try {
 		return JSON.parse(NodeUtil.readFileSync(settingsFilePath, ENCODING));
@@ -490,7 +497,6 @@ function createCatalogue(name: string, categories: any, CatalogueType: any): any
 	return new CatalogueType(name, map);
 }
 
-// Build a fresh engine over the catalogues in the current settings.
 function createGenerationEngine(): { engine: SDCommandEngine, preprocessor: STDPreprocessor } {
 	const settings = readSettings();
 	modelCatalogue = createCatalogue('models', settings.models, CKPTCatalogue);
@@ -534,23 +540,31 @@ function splitGenerationBlocks(input: string): string[] {
 	return result;
 }
 
-function unrollGeneration(result: GenParam[], engine: SDCommandEngine, preprocessor: STDPreprocessor, taskData: GenParam, input: string, seed: number): number {
-	const count = taskData.batchCount || 1;
+function advanceSeed(seed: number, count: number): number {
 	for (let i = 0; i < count; ++i) {
-		taskData.seed = seed;
-		taskData.batchCount = 1;
-		const tasks: GenParam[] = [];
-		engine.init(taskData, submitted => tasks.push(submitted));
-		preprocessor.init(seed, block => engine.handleBlock(block));
-		for (const block of splitGenerationBlocks(input)) {
-			preprocessor.handleBlock(block);
-		}
-		for (const task of tasks) {
-			result.push(task);
-		}
 		seed = XSRandom.next(seed);
 	}
 	return seed;
+}
+
+function unrollGeneration(result: GenParam[], engine: SDCommandEngine, preprocessor: STDPreprocessor, taskData: GenParam, input: string, seed: number): number {
+	const count = Math.max(1, Math.floor(taskData.batchCount || 1));
+	taskData.seed = seed;
+	taskData.batchCount = count;
+	const tasks: GenParam[] = [];
+	engine.init(taskData, submitted => tasks.push(submitted));
+	preprocessor.init(seed, block => engine.handleBlock(block));
+	for (const block of splitGenerationBlocks(input)) {
+		preprocessor.handleBlock(block);
+	}
+	for (const task of tasks) {
+		if (task.sourceImage && NodeUtil.fs.existsSync(getSourceFilePath(task.sourceImage)) == false) {
+			console.warn(`source image not found, dropping: ${task.sourceImage}`);
+			delete task.sourceImage;
+		}
+		result.push(task);
+	}
+	return advanceSeed(seed, count);
 }
 
 // Expand the selection, the dynamic prompt, and the batch count into the
@@ -581,16 +595,37 @@ function toServerTask(task: GenParam): TaskData {
 	result.sourceImage = task.sourceImage;
 	result.type = task.type;
 	result.upscaleModel = task.upscaleModel;
+	result.fixColors = task.fixColors;
+	result.fixContrast = task.fixContrast;
+	result.fixRadius = task.fixRadius;
 	return result;
 }
 
-// ============================================================================
-// Route Handlers
-// ============================================================================
-
-// ============================================================================
-// Generation Queue
-// ============================================================================
+// One history entry per batch result, but one adapter call per task.
+async function enqueueTasks(project: string, tasks: TaskData[]): Promise<ServerGenData[]> {
+	const members: TaskData[] = [];
+	const ranges: { start: number, count: number, taskData: TaskData }[] = [];
+	for (const task of tasks) {
+		const count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
+		const start = members.length;
+		let seed = task.seed;
+		for (let i = 0; i < count; ++i) {
+			members.push({ ...task, batch_count: 1, seed });
+			seed = XSRandom.next(seed);
+		}
+		ranges.push({ start, count, taskData: { ...task, batch_count: count } });
+	}
+	const entries = await appendGens(project, members);
+	const jobs: GenJob[] = [];
+	for (const range of ranges) {
+		const batch = entries.slice(range.start, range.start + range.count);
+		jobs.push({ project, IDs: batch.map(entry => entry.ID), taskData: range.taskData });
+	}
+	if (jobs.length) {
+		await appendJobs(jobs);
+	}
+	return entries;
+}
 
 // Only one queue runner is active at a time, the flag is per server process.
 let queueRunning = false;
@@ -605,115 +640,243 @@ function jobKey(project: string, ID: number): string {
 	return `${project}/${ID}`;
 }
 
-function getGenerationSettings(): { mode: string, modsFolder: string, tool: string } {
-	const result = { mode: 'CLI', modsFolder: DRAWTHINGS_MODELS_PATH, tool: 'draw-things-cli' };
+function getJobIDs(job: GenJob): number[] {
+	if (job.IDs && job.IDs.length) {
+		return job.IDs;
+	}
+	if (job.ID != null) {
+		return [ job.ID ];
+	}
+	return [];
+}
+
+function getGenerationSettings(): { mode: string, modelsFolder: string, tool: string, APIKey: string } {
+	const result = { mode: 'CLI', modelsFolder: DRAWTHINGS_MODELS, tool: 'draw-things-cli', APIKey: '' };
 	try {
 		const content = NodeUtil.readFileSync(settingsFilePath, ENCODING);
 		const settings = JSON.parse(content);
 		result.mode = settings.generationMode || result.mode;
 		result.tool = settings.drawThingsTool || result.tool;
+		result.APIKey = settings.stabilityAPIKey || result.APIKey;
 	} catch (e) {
 		// TODO: Handle error.
 	}
 	return result;
 }
 
-// Run the RealESRGAN upscaler for an entry's source image.
+function resolveAPIType(mode: string): string {
+	if (mode == 'HTTP') {
+		return 'dthttp';
+	}
+	if (mode == 'CLI') {
+		return 'dtcli';
+	}
+	return mode;
+}
+
+function getAPIHost(mode: string, targetBaseURL: string): string {
+	if (mode == 'HTTP') {
+		return targetBaseURL;
+	}
+	return null;
+}
+
 async function upscaleImage(taskData: TaskData, outputPath: string): Promise<string> {
 	const params: ImageSRParams = {
 		APIType: "resrgan",
 		APIHost: "",
-		APITool: ESRGAN_PATH,
-		modelsPath: ESRGAN_MODELS_PATH,
+		APITool: ESRGAN_TOOL,
+		modelsPath: ESRGAN_MODELS,
 		model: taskData.upscaleModel
 	};
 	return ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath);
 }
 
-// Generate one image for a catalogue entry, returning the fields to fold back in.
-async function generateImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>> {
-	const startTime = Date.now();
-	const settings = getGenerationSettings();
-	const outputPath = getImageFilePath(project, ID);
-
-	let imageBase64: string;
-	if (taskData.type === 'upscale') {
-		console.log('Upscaling...');
-		imageBase64 = await upscaleImage(taskData, outputPath);
-	} else {
-		const params: ImageGenParams = {
-			...DTHTTPAdapter.convertFrom(taskData),
-			APIType: settings.mode === 'HTTP' ? 'dthttp' : 'dtcli',
-			APIHost: targetBaseURL,
-			APITool: settings.tool,
-			modelsFolder: settings.modsFolder,
-			inputMode: taskData.sourceImage ? 'path' : 'raw',
-			inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null
-		};
-		console.log(settings.mode === 'HTTP' ? 'Generating via HTTP API...' : 'Generating via CLI...');
-		imageBase64 = await ImageGenService.generate(params, outputPath, signal, onProgress);
-		if (settings.mode === 'HTTP') {
-			saveImage(project, ID, imageBase64);
+// The PNG reader only understands PNG. Anything else the system can open is
+// handed to sips first, which ships with macOS and needs no install.
+async function readPixelImage(path: string): Promise<PixelImage> {
+	const inflate = (data: Uint8Array) => NodeUtil.zlib.inflateSync(data);
+	try {
+		return PNGCodec.decode(NodeUtil.readFileSync(path), inflate);
+	} catch (error) {
+		const convertedPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `prisms-convert-${Math.floor(Math.random() * 1000000000)}.png`);
+		await NodeUtil.executeProcess("sips", "", "-s", "format", "png", path, "--out", convertedPath);
+		try {
+			if (NodeUtil.fs.existsSync(convertedPath) == false) {
+				throw error;
+			}
+			return PNGCodec.decode(NodeUtil.readFileSync(convertedPath), inflate);
+		} finally {
+			try {
+				NodeUtil.removeSync(convertedPath);
+			} catch (e) {
+				// sips may have failed before writing anything
+			}
 		}
 	}
+}
 
+// Bring the colour and contrast of the reference image onto a finished image.
+async function applyColorFix(reference: string, outputPath: string, options: ColorFixOptions): Promise<void> {
+	const target = await readPixelImage(outputPath);
+	const source = await readPixelImage(getSourceFilePath(reference));
+	const fixed = ColorFix.apply(target, source, options);
+	NodeUtil.fs.writeFileSync(outputPath, PNGCodec.encode(fixed, data => NodeUtil.zlib.deflateSync(data)));
+}
+
+async function finalizeImage(project: string, ID: number, outputPath: string, imageBase64: string, taskData: TaskData, startTime: number): Promise<Partial<ServerGenData>> {
 	if (!NodeUtil.fs.existsSync(outputPath)) {
 		throw new Error(`Generated image not found at ${outputPath}`);
 	}
 
+	const options: ColorFixOptions = {
+		color: taskData.fixColors == true,
+		contrast: taskData.fixContrast == true,
+		radius: taskData.fixRadius ?? 1
+	};
+	const reference = taskData.type === 'correct' ? taskData.referenceImage : taskData.sourceImage;
+	if (reference && ColorFix.needsFix(options)) {
+		try {
+			await applyColorFix(reference, outputPath, options);
+		} catch (error) {
+			if (taskData.type === 'correct') {
+				throw error;
+			}
+			console.warn(`unable to fix the colours of ${outputPath}:`, error);
+		}
+	}
+
+	await saveThumbnail(project, formatImageFileName(ID));
+
 	const genTime = Date.now() - startTime;
-	const imageName = formatImageName(ID);
-	const extractedSeed = extractSeedFromImage(imageBase64);
-	const resultTaskData: TaskData = { ...taskData };
+	const resultTaskData: TaskData = { ...taskData, batch_count: 1 };
+	const extractedSeed = imageBase64 ? extractSeedFromImage(imageBase64) : null;
 	if (extractedSeed !== null) {
 		resultTaskData.seed = extractedSeed;
 	}
 
-	return { imageName, taskData: resultTaskData, genTime };
+	return { ID, imageName: formatImageName(ID), taskData: resultTaskData, genTime };
+}
+
+async function generateSpecialImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>> {
+	const startTime = Date.now();
+	const outputPath = getImageFilePath(project, ID);
+	let imageBase64: string = null;
+	if (taskData.type === 'correct') {
+		console.log('Correcting colours...');
+		NodeUtil.copySync(getSourceFilePath(taskData.sourceImage), outputPath);
+	} else {
+		console.log('Upscaling...');
+		imageBase64 = await upscaleImage(taskData, outputPath);
+	}
+	return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
+}
+
+async function generateBatchImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
+	const startTime = Date.now();
+	const settings = getGenerationSettings();
+	const outputPaths = IDs.map(ID => getImageFilePath(project, ID));
+	const params: ImageGenParams = {
+		...DTHTTPAdapter.convertFrom(taskData),
+		APIType: resolveAPIType(settings.mode),
+		APIHost: getAPIHost(settings.mode, targetBaseURL),
+		APIKey: settings.APIKey,
+		APITool: settings.tool,
+		modelsFolder: settings.modelsFolder,
+		inputMode: taskData.sourceImage ? 'path' : 'raw',
+		inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
+		batchCount: IDs.length
+	};
+	console.log(`Generating via ${params.APIType}...`);
+	const images = await ImageGenService.generate(params, outputPaths[0], signal, onProgress) ?? [];
+	const result: Partial<ServerGenData>[] = [];
+	for (let i = 0; i < images.length && i < IDs.length; ++i) {
+		const outputPath = outputPaths[i];
+		await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[i], "base64"));
+		result.push(await finalizeImage(project, IDs[i], outputPath, images[i], taskData, startTime));
+	}
+	return result;
+}
+
+async function generateImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
+	if (taskData.type === 'correct' || taskData.type === 'upscale') {
+		const result: Partial<ServerGenData>[] = [];
+		for (const ID of IDs) {
+			result.push(await generateSpecialImage(project, ID, taskData, signal, onProgress));
+		}
+		return result;
+	}
+	return await generateBatchImages(project, IDs, taskData, signal, onProgress);
 }
 
 async function executeJob(job: GenJob): Promise<void> {
-	console.log(`Starting job ${job.ID} for project ${job.project}`);
-	// Register a cancellation hook so a removal request can abort this job
+	const IDs = getJobIDs(job);
+	const label = IDs.join(",");
+	console.log(`Starting job ${label} for project ${job.project}`);
 	const controller = new AbortController();
-	const key = jobKey(job.project, job.ID);
-	activeAborts.set(key, () => controller.abort());
-	activeProgress.set(key, 0);
-	// Set the catalogue item to ongoing before generating
-	await updateGen(job.project, job.ID, { status: 'ongoing', startedDate: Date.now() });
+	for (const ID of IDs) {
+		const key = jobKey(job.project, ID);
+		activeAborts.set(key, () => controller.abort());
+		activeProgress.set(key, 0);
+	}
+	for (const ID of IDs) {
+		await updateGen(job.project, ID, { status: 'ongoing', startedDate: Date.now() });
+	}
 	try {
-		const patch = await generateImage(job.project, job.ID, job.taskData, controller.signal, percentage => activeProgress.set(key, percentage));
+		const patches = await generateImages(job.project, IDs, job.taskData, controller.signal, percentage => {
+			for (const ID of IDs) {
+				activeProgress.set(jobKey(job.project, ID), percentage);
+			}
+		});
 		if (controller.signal.aborted) {
-			// The job was removed while generating, discard any output
-			removeImage(job.project, job.ID);
+			for (const ID of IDs) {
+				removeImage(job.project, ID);
+				await removeGen(job.project, ID);
+			}
 			return;
 		}
-		// Edit the catalogue with the final result
-		GenMetadata.normalize(patch.taskData);
-		const entry: ServerGenData = {
-			ID: job.ID,
-			status: 'done',
-			imageName: patch.imageName,
-			taskData: patch.taskData,
-			genTime: patch.genTime
-		};
-		await updateGen(job.project, job.ID, entry);
-		writeImageMetadata(job.project, entry);
-		console.log(`Finished job ${job.ID} for project ${job.project}`);
+		const done = new Set<number>();
+		for (const patch of patches) {
+			GenMetadata.normalize(patch.taskData);
+			const entry: ServerGenData = {
+				ID: patch.ID,
+				status: 'done',
+				imageName: patch.imageName,
+				taskData: patch.taskData,
+				genTime: patch.genTime
+			};
+			await updateGen(job.project, patch.ID, entry);
+			writeImageMetadata(job.project, entry);
+			done.add(patch.ID);
+		}
+		for (const ID of IDs) {
+			if (done.has(ID) == false) {
+				await updateGen(job.project, ID, { status: 'error' });
+			}
+		}
+		console.log(`Finished job ${label} for project ${job.project}`);
 	} catch (error) {
 		if (controller.signal.aborted) {
-			// The job was removed while generating, discard any output
-			removeImage(job.project, job.ID);
-			console.log(`Aborted job ${job.ID} for project ${job.project}`);
+			for (const ID of IDs) {
+				removeImage(job.project, ID);
+				await removeGen(job.project, ID);
+			}
+			console.log(`Aborted job ${label} for project ${job.project}`);
 			return;
 		}
-		console.error(`Job ${job.ID} for project ${job.project} failed:`, error);
-		// The job failed, discard any partial output
-		removeImage(job.project, job.ID);
-		await updateGen(job.project, job.ID, { status: 'error' });
+		console.error(`Job ${label} for project ${job.project} failed:`, error);
+		for (const ID of IDs) {
+			removeImage(job.project, ID);
+		}
+		for (const ID of IDs) {
+			await updateGen(job.project, ID, { status: 'error' });
+		}
 	} finally {
-		activeAborts.delete(key);
-		activeProgress.delete(key);
+		for (const ID of IDs) {
+			const key = jobKey(job.project, ID);
+			activeAborts.delete(key);
+			activeProgress.delete(key);
+		}
 	}
 }
 
@@ -750,8 +913,47 @@ async function executeQueue(): Promise<void> {
 	}
 }
 
+// Put jobs that were running when the process stopped back into the queue.
+async function resumeInterruptedJobs(): Promise<void> {
+	const jobs: GenJob[] = [];
+	const projects: string[] = [];
+	findProjects(resultsPath, "", projects);
+	for (const project of projects) {
+		const path = getHistoryFilePath(project);
+		const lock = await FileUtil.lock(path);
+		try {
+			const history = readHistory(path);
+			let changed = false;
+			for (const entry of history) {
+				if (entry.status == 'ongoing') {
+					entry.status = 'pending';
+					delete entry.startedDate;
+					entry.taskData = { ...entry.taskData, batch_count: 1 };
+					jobs.push({ project, IDs: [ entry.ID ], taskData: entry.taskData });
+					changed = true;
+				}
+			}
+			if (changed) {
+				writeHistory(path, history);
+			}
+		} finally {
+			lock.release();
+		}
+	}
+	const queued = new Set(readQueue().map(job => jobKey(job.project, job.ID)));
+	const missing = jobs.filter(job => queued.has(jobKey(job.project, job.ID)) == false);
+	if (missing.length) {
+		await appendJobs(missing);
+	}
+}
+
+async function start(): Promise<void> {
+	await initialize();
+	await resumeInterruptedJobs();
+	executeQueue().catch(error => console.error('Queue execution failed:', error));
+}
+
 async function handleGenerate(requestData: any, response: any): Promise<any> {
-	// Safety check: parse JSON if requestData is still a string
 	if (typeof requestData === 'string') {
 		try {
 			requestData = JSON.parse(requestData);
@@ -766,18 +968,14 @@ async function handleGenerate(requestData: any, response: any): Promise<any> {
 
 	const project = getProject(requestData);
 
-	// Create a copy without the 'project' field for Draw Things API
 	const cleanRequestData = { ...requestData };
 	delete (cleanRequestData as any).project;
 
-	// Add a pending image to the project catalogue, then queue the job
-	const entry = await appendGen(project, cleanRequestData);
-	await appendJob({ project, ID: entry.ID, taskData: cleanRequestData });
+	const entries = await enqueueTasks(project, [ cleanRequestData ]);
 
-	// Start executing jobs if not already running
 	executeQueue().catch(error => console.error('Queue execution failed:', error));
 
-	return entry;
+	return entries[0];
 }
 
 // Unroll the selection, prompt, and batch count into pending catalogue entries.
@@ -788,13 +986,11 @@ async function handleBatchedGenerate(requestData: any): Promise<any> {
 	delete baseData.combinedPrompt;
 	const sources: TaskSource[] = requestData.sources || [];
 	const unrolled = unrollGenerations(baseData, input, sources);
-	const entries = await appendGens(project, unrolled.tasks.map(toServerTask));
-	await appendJobs(entries.map(entry => ({ project, ID: entry.ID, taskData: entry.taskData })));
+	const entries = await enqueueTasks(project, unrolled.tasks.map(toServerTask));
 	executeQueue().catch(error => console.error('Queue execution failed:', error));
 	return { entries, seed: unrolled.seed };
 }
 
-// Report the progress of the requested catalogue entries.
 async function handleGetTaskStates(requestData: any, response: any): Promise<TaskState[]> {
 	const project = getProject(requestData);
 	const IDs: number[] = requestData.IDs || [];
@@ -834,7 +1030,6 @@ async function handleGetProjects(requestData: any, response: any): Promise<strin
 	return result;
 }
 
-// Create a project and move the given catalogue items into it.
 async function handleCreateProject(requestData: any, response: any): Promise<any> {
 	const name = requestData.name;
 	const source = requestData.sourceProject || 'main';
@@ -865,6 +1060,7 @@ async function handleCreateProject(requestData: any, response: any): Promise<any
 					// The entry only leaves the source once its image is in the target
 					const newID = getNextID(name, targetHistory);
 					if (moveImage(source, entry, name, newID)) {
+						moveThumbnail(source, entry, name, newID);
 						++movedCount;
 						targetHistory.push({
 							...entry,
@@ -894,7 +1090,6 @@ async function handleCreateProject(requestData: any, response: any): Promise<any
 	return { success: true };
 }
 
-// Rename the images to a dense sequence and rewrite every entry with it.
 async function handleReindexProject(requestData: any, response: any): Promise<any> {
 	const project = getProject(requestData);
 	const path = getHistoryFilePath(project);
@@ -910,13 +1105,13 @@ async function handleReindexProject(requestData: any, response: any): Promise<an
 			}
 			const temp = `${name}.reindex`;
 			if (renameImageFile(project, name, project, temp)) {
+				renameImageFile(project, getThumbnailFileName(name), project, getThumbnailFileName(temp));
 				images.set(entry, { name, temp });
 			} else if (!NodeUtil.fs.existsSync(`${getProjectPath(project)}/${name}`)) {
 				// the entry points at an image that is not there
 				entry.imageName = null;
 			}
 		}
-		// then give every entry its place in the sequence and land its image there
 		for (let i = 0; i < history.length; ++i) {
 			const entry = history[i];
 			const index = i + 1;
@@ -926,15 +1121,22 @@ async function handleReindexProject(requestData: any, response: any): Promise<an
 				continue;
 			}
 			if (renameImageFile(project, image.temp, project, formatImageFileName(index))) {
+				renameImageFile(project, getThumbnailFileName(image.temp), project, getThumbnailFileName(formatImageFileName(index)));
 				entry.ID = index;
 				entry.imageName = formatImageName(index);
 			} else {
 				renameImageFile(project, image.temp, project, image.name);
+				renameImageFile(project, getThumbnailFileName(image.temp), project, getThumbnailFileName(image.name));
 			}
 		}
 		for (const entry of history) {
 			GenMetadata.normalize(entry.taskData);
 			writeImageMetadata(project, entry);
+			// reindex is where every thumbnail is made again, so the current size holds
+			const fileName = getImageFileName(entry);
+			if (fileName != null) {
+				await saveThumbnail(project, fileName);
+			}
 		}
 		writeHistory(path, history);
 	} finally {
@@ -944,7 +1146,6 @@ async function handleReindexProject(requestData: any, response: any): Promise<an
 	return { success: true };
 }
 
-// Replace the parameters of the given entries and of their images.
 async function handleAssignParams(requestData: any, response: any): Promise<any> {
 	const project = getProject(requestData);
 	const IDs: number[] = requestData.IDs || [];
@@ -975,7 +1176,6 @@ async function handleAssignParams(requestData: any, response: any): Promise<any>
 	return { success: true };
 }
 
-// Rename the project directory, keeping queued jobs pointing at it.
 async function handleRenameProject(requestData: any, response: any): Promise<any> {
 	const project = getProject(requestData);
 	const name = requestData.name;
@@ -1003,7 +1203,6 @@ async function handleUpscalers(requestData: any, response: any): Promise<string[
 	return listUpscalers();
 }
 
-// Import uploaded images as finished catalogue entries.
 async function handleImportImages(requestData: any, response: any): Promise<any> {
 	const project = getProject(requestData);
 	const images: any[] = requestData.images || [];
@@ -1020,6 +1219,7 @@ async function handleImportImages(requestData: any, response: any): Promise<any>
 			const width = image.width || metadata.width || 512;
 			const height = image.height || metadata.height || 512;
 			saveImage(project, ID, base64);
+			await saveThumbnail(project, formatImageFileName(ID));
 			const taskData: TaskData = {
 				prompt: metadata.positivePrompt || '',
 				negative_prompt: metadata.negativePrompt || '',
@@ -1090,16 +1290,21 @@ async function handleMoveGenPrev(requestData: any, response: any): Promise<any> 
 		throw new Error('ID is required');
 	}
 
-	const history = loadHistory(project);
-	for (let i = 1; i < history.length; i++) {
-		if (history[i].ID === ID) {
-			// Swap with previous item
-			const temp = history[i];
-			history[i] = history[i - 1];
-			history[i - 1] = temp;
-			saveHistory(project, history);
-			break;
+	const path = getHistoryFilePath(project);
+	const lock = await FileUtil.lock(path);
+	try {
+		const history = readHistory(path);
+		for (let i = 1; i < history.length; i++) {
+			if (history[i].ID === ID) {
+				const temp = history[i];
+				history[i] = history[i - 1];
+				history[i - 1] = temp;
+				writeHistory(path, history);
+				break;
+			}
 		}
+	} finally {
+		lock.release();
 	}
 
 	return { success: true };
@@ -1113,16 +1318,21 @@ async function handleMoveGenNext(requestData: any, response: any): Promise<any> 
 		throw new Error('ID is required');
 	}
 
-	const history = loadHistory(project);
-	for (let i = 0; i < history.length - 1; i++) {
-		if (history[i].ID === ID) {
-			// Swap with next item
-			const temp = history[i];
-			history[i] = history[i + 1];
-			history[i + 1] = temp;
-			saveHistory(project, history);
-			break;
+	const path = getHistoryFilePath(project);
+	const lock = await FileUtil.lock(path);
+	try {
+		const history = readHistory(path);
+		for (let i = 0; i < history.length - 1; i++) {
+			if (history[i].ID === ID) {
+				const temp = history[i];
+				history[i] = history[i + 1];
+				history[i + 1] = temp;
+				writeHistory(path, history);
+				break;
+			}
 		}
+	} finally {
+		lock.release();
 	}
 
 	return { success: true };
@@ -1192,21 +1402,18 @@ async function handleRemoveGen(requestData: any, response: any): Promise<any> {
 		throw new Error('ID is required');
 	}
 
-	// Abort the generation if it is currently running
 	const abort = activeAborts.get(jobKey(project, ID));
 	if (abort) {
 		abort();
 	}
 
-	// Remove image file
 	const entry = findGen(loadHistory(project), ID);
 	if (entry) {
 		removeEntryImage(project, entry);
 	}
 
-	// Remove from history and from the queue
 	await removeGen(project, ID);
-	await removeJobs(job => job.project != project || job.ID != ID);
+	await removeJobIDs(project, new Set([ ID ]));
 
 	return { success: true };
 }
@@ -1216,7 +1423,6 @@ async function handleRemoveGens(requestData: any, response: any): Promise<any> {
 	const IDs: number[] = requestData.IDs || [];
 	const selected = new Set(IDs);
 
-	// Abort any generation that is currently running
 	for (const ID of IDs) {
 		const abort = activeAborts.get(jobKey(project, ID));
 		if (abort) {
@@ -1238,7 +1444,7 @@ async function handleRemoveGens(requestData: any, response: any): Promise<any> {
 		lock.release();
 	}
 
-	await removeJobs(job => job.project != project || selected.has(job.ID) == false);
+	await removeJobIDs(project, selected);
 
 	return { success: true };
 }
@@ -1247,19 +1453,16 @@ async function handleClearHistory(requestData: any, response: any): Promise<any>
 	const project = getProject(requestData);
 	const history = loadHistory(project);
 
-	// Remove all image files
 	for (const item of history) {
 		removeEntryImage(project, item);
 	}
 
-	// Remove history file
 	try {
 		NodeUtil.removeSync(getHistoryFilePath(project));
 	} catch (e) {
 		// File may not exist
 	}
 
-	// Drop this project's queued jobs
 	await removeJobs(job => job.project != project);
 
 	return { success: true };
@@ -1289,36 +1492,28 @@ async function handlePresets(requestData: any, response: any): Promise<any> {
 	}
 }
 
-// ============================================================================
-// Server Setup
-// ============================================================================
-
-initialize();
-
-// Resume any jobs a previous run left in the queue
-
-executeQueue().catch(error => console.error('Queue execution failed:', error));
-
-startServer(
-	serverPort,
-	{ route: "/api/generate", handler: handleGenerate },
-	{ route: "/api/get-history", handler: handleGetHistory },
-	{ route: "/api/get-task-states", handler: handleGetTaskStates },
-	{ route: "/api/get-projects", handler: handleGetProjects },
-	{ route: "/api/create-project", handler: handleCreateProject },
-	{ route: "/api/reindex-project", handler: handleReindexProject },
-	{ route: "/api/rename-project", handler: handleRenameProject },
-	{ route: "/api/assign-params", handler: handleAssignParams },
-	{ route: "/api/upscalers", handler: handleUpscalers },
-	{ route: "/api/import", handler: handleImportImages },
-	{ route: "/api/move-gen-prev", handler: handleMoveGenPrev },
-	{ route: "/api/move-gen-next", handler: handleMoveGenNext },
-	{ route: "/api/move-gens", handler: handleMoveGens },
-	{ route: "/api/remove-gen", handler: handleRemoveGen },
-	{ route: "/api/remove-gens", handler: handleRemoveGens },
-	{ route: "/api/clear-history", handler: handleClearHistory },
-	{ route: "/api/settings", handler: handleSettings },
-	{ route: "/api/presets", handler: handlePresets },
-	{ route: "/ui/results", dir: resultsPath + "/" },
-	{ route: "/ui/", dir: `./web/prisms-ui/` }
-);
+start()
+	.then(() => startServer(
+		serverPort,
+		{ route: "/api/generate", handler: handleGenerate },
+		{ route: "/api/get-history", handler: handleGetHistory },
+		{ route: "/api/get-task-states", handler: handleGetTaskStates },
+		{ route: "/api/get-projects", handler: handleGetProjects },
+		{ route: "/api/create-project", handler: handleCreateProject },
+		{ route: "/api/reindex-project", handler: handleReindexProject },
+		{ route: "/api/rename-project", handler: handleRenameProject },
+		{ route: "/api/assign-params", handler: handleAssignParams },
+		{ route: "/api/upscalers", handler: handleUpscalers },
+		{ route: "/api/import", handler: handleImportImages },
+		{ route: "/api/move-gen-prev", handler: handleMoveGenPrev },
+		{ route: "/api/move-gen-next", handler: handleMoveGenNext },
+		{ route: "/api/move-gens", handler: handleMoveGens },
+		{ route: "/api/remove-gen", handler: handleRemoveGen },
+		{ route: "/api/remove-gens", handler: handleRemoveGens },
+		{ route: "/api/clear-history", handler: handleClearHistory },
+		{ route: "/api/settings", handler: handleSettings },
+		{ route: "/api/presets", handler: handlePresets },
+		{ route: "/ui/results", dir: resultsPath + "/" },
+		{ route: "/ui/", dir: `./web/prisms-ui/` }
+	))
+	.catch(error => console.error('Startup failed:', error));

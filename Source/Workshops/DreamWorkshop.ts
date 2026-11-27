@@ -29,8 +29,8 @@ namespace DreamWorkshop {
 		interval: "1d",
 		memoryCount: 5,
 		sentenceCount: 3,
-		reducePrompt: "Reduce these fragments into short associative notes, plain text, no formatting.\n\n{{sentences}}",
-		dreamPrompt: "Write a dream from these bits and pieces, plain text, no formatting.\n\nBITS AND PIECES:\n{{fragments}}"
+		reducePrompt: "Reduce input into nouns or sentence fragments, plain text, no formatting.\n\nSENTENCES:\n{{sentences}}",
+		dreamPrompt: "Write a dream from these bits and pieces, plain text, no formatting.\n\nFRAGMENTS:\n{{fragments}}"
 	};
 
 	export function getActions(params: CombinedParams): Dict<Dict<ActionCallback>> {

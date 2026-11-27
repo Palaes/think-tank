@@ -36,10 +36,6 @@ class AgoraUI {
 	private pendingPoll = false;
 	private tail: Promise<void> = Promise.resolve();
 
-	public getChatMeta(): ChatMeta {
-		return this.chatMeta;
-	}
-
 	public getDisabler(): InputDisabler {
 		return this.disabler;
 	}

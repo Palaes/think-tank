@@ -92,7 +92,7 @@ class SDCommandEngine extends BaseCommandEngine {
 				const type = targets[i++];
 				const fallback = targets[i++];
 				if (type instanceof SimpleCatalogue) {
-					this.current[key] = type.get(parameterList.nextString(fallback))
+					this.current[key] = type.get(parameterList.nextString(fallback));
 				} else if (type == "const") {
 					this.current[key] = fallback;
 				} else if (type == "string") {
@@ -110,16 +110,16 @@ class SDCommandEngine extends BaseCommandEngine {
 
 	private handleDefaults = (parameters: ParameterList) => {
 		ParamUtil.overrideGen(this.current, defaultGenParam);
-	}
+	};
 
 	private handleReset = (parameters: ParameterList) => {
 		ParamUtil.overrideGen(this.current, this.initial);
-	}
+	};
 
 	private handleEmpty = (parameters: ParameterList) => {
 		this.positive = "";
 		this.negative = "";
-	}
+	};
 
 	private handleLoRA = (parameters: ParameterList) => {
 		const index = parameters.nextInt();
@@ -129,8 +129,8 @@ class SDCommandEngine extends BaseCommandEngine {
 		this.current.loras[index - 1] = {
 			file: loraCatalogue.get(parameters.nextString()),
 			weight: parameters.nextFloat(1)
-		}
-	}
+		};
+	};
 
 	private handleControl = (parameters: ParameterList) => {
 		const index = parameters.nextInt();
@@ -144,16 +144,16 @@ class SDCommandEngine extends BaseCommandEngine {
 			start: parameters.nextFloat(0),
 			end: parameters.nextFloat(1)
 		};
-	}
+	};
 
 	private handleSeed = (parameters: ParameterList) => {
 		this.current.seed = parameters.nextInt(XSRandom.next(this.current.seed));
-	}
+	};
 
 	private handleSize = (parameters: ParameterList) => {
 		this.current.width = parameters.nextInt();
 		this.current.height = parameters.nextInt();
-	}
+	};
 
 	private swapHorizontal(target: GenParam, widthKey: string, heightKey: string) {
 		const width = target[widthKey];
@@ -189,7 +189,7 @@ class SDCommandEngine extends BaseCommandEngine {
 
 	private handleAspect = (parameters: ParameterList) => {
 		this.matchAspect(this.current, parameters.nextString());
-	}
+	};
 
 	private handleGenerate = (parameters: ParameterList) => {
 		if (typeof this.negative == "string") {
@@ -201,7 +201,7 @@ class SDCommandEngine extends BaseCommandEngine {
 			this.positive = null;
 		}
 		this.handler(ParamUtil.duplicateSDGen(this.current));
-	}
+	};
 
 	protected override handlePositive(line: string): void {
 		if (this.positive) {

@@ -79,7 +79,7 @@ A settings page should be:
 	</div>
 	<script src="main.js"></script>
 	<script>
-		SettingsPage.initialize({ ... });
+		SettingsEditor.initialize({ ... });
 	</script>
 </body>
 ```
@@ -154,12 +154,12 @@ Do not override keys while a text input, textarea, or select has focus, except f
 
 ## Server-Driven URLs
 
-The UI must not encode storage layout. `MessageView` currently builds `/ui/images/<id>-Thumb.jpeg` and `-Full.jpeg`. That breaks as soon as an image has a different extension or a different store.
+The UI must not encode storage layout. `MessageView` currently resolves the stored name into `/ui/images/<name>.original.<ext>` and `/ui/images/<name>.small.<ext>`, with legacy `-Thumb`/`-Full` fallbacks. That breaks as soon as an image has a different extension or a different store.
 
 Stream metadata should carry:
 
 ```text
-[[image id=2026-09-18-00085 thumb=/ui/images/2026-09-18-00085-Thumb.jpeg full=/ui/images/2026-09-18-00085-Full.png]]
+[[image id=2026-09-18-00085 thumb=/ui/images/2026-09-18-00085.small.jpeg full=/ui/images/2026-09-18-00085.original.jpeg]]
 ```
 
 Raw uploaded images may keep their base64 content. Stored images use the URLs.

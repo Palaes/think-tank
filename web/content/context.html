@@ -64,7 +64,10 @@
 					if (entry.name == "raw") {
 						return new EditorImage("data:image;base64," + entry.content);
 					}
-					return new EditorImage(`/ui/images/${entry.name}-Thumb.jpeg`);
+					const small = entry.name.includes(".original.")
+						? entry.name.replace(".original.", ".small.")
+						: `${entry.name}-Thumb.jpeg`;
+					return new EditorImage(`/ui/images/${encodeURIComponent(small)}`);
 				}
 				return entry.content;
 			},

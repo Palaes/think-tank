@@ -70,6 +70,19 @@ namespace ParamUtil {
 
 		result.hires_fix_strength = param.hiResStrength;
 
+		// the tiles cannot be larger than the image they tile
+		const tileSize = Math.min(param.tilingSize, result.width, result.height);
+		const tileOverlap = Math.min(param.tilingOverlap, tileSize / 2);
+
+		result.tiled_decoding = param.tiling;
+		result.decoding_tile_width = tileSize;
+		result.decoding_tile_height = tileSize;
+		result.decoding_tile_overlap = tileOverlap;
+		result.tiled_diffusion = param.tiling;
+		result.diffusion_tile_width = tileSize;
+		result.diffusion_tile_height = tileSize;
+		result.diffusion_tile_overlap = tileOverlap;
+
 		if (param.customSizeEmbed) {
 			result.custom_size_embed = true;
 			result.original_width = param.originalWidth;
@@ -131,7 +144,7 @@ namespace ParamUtil {
 		}
 
 		for (let i = 0; i < 3; ++i) {
-			result.loras[i] = result.loras[i] || { file: null, weight: 0 }
+			result.loras[i] = result.loras[i] || { file: null, weight: 0 };
 		}
 
 		if (param.controls) {
@@ -139,7 +152,7 @@ namespace ParamUtil {
 		}
 
 		for (let i = 0; i < 3; ++i) {
-			result.controls[i] = result.controls[i] || { file: null, weight: 0 }
+			result.controls[i] = result.controls[i] || { file: null, weight: 0 };
 		}
 
 		result.sampler = param.sampler;
@@ -165,6 +178,11 @@ namespace ParamUtil {
 		}
 
 		result.hiResStrength = param.hires_fix_strength;
+
+		result.tiling = param.tiled_diffusion ?? false;
+		result.tilingSize = param.diffusion_tile_width ?? result.tilingSize;
+		result.tilingOverlap = param.diffusion_tile_overlap ?? result.tilingOverlap;
+
 		result.customSizeEmbed = param.custom_size_embed ?? false;
 		result.originalWidth = param.original_width;
 		result.originalHeight = param.original_height;
@@ -175,7 +193,6 @@ namespace ParamUtil {
 
 		result.positivePrompt = param.prompt ?? "";
 		result.negativePrompt = param.negative_prompt ?? "";
-		// result.batchCount = param.batch_count;
 
 		return result;
 	}

@@ -62,7 +62,7 @@ class ChatInput {
 
 	private onTryAgain = async () => {
 		await this.parent.onTryAgain();
-	}
+	};
 
 	private onKeyDown = (event: KeyboardEvent) => {
 		// the editor chords belong to the text area
@@ -83,12 +83,12 @@ class ChatInput {
 			event.preventDefault();
 			this.onSend();
 		}
-	}
+	};
 
 	// TODO: Implement disabler here.
 	private onEditLast = async () => {
 		await this.parent.onEditLast();
-	}
+	};
 
 	private onAttach = async () => {
 		if (this.images.length || this.documents.length) {
@@ -164,7 +164,7 @@ class ChatInput {
 
 	private onFileSelect = async () => {
 		this.addFiles(this.attachInput.files);
-	}
+	};
 
 	private addFiles(files: FileList): void {
 		for (const file of files) {

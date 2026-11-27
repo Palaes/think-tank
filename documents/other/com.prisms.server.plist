@@ -10,11 +10,11 @@
 		<string>./server/prisms.js</string>
 	</array>
 	<key>WorkingDirectory</key>
-	<string>/path/to/think-tank-old</string>
+	<string>/path/to/think-tank</string>
 	<key>StandardOutPath</key>
-	<string>/path/to/think-tank-old/prisms-server.log</string>
+	<string>/path/to/think-tank/prisms-server.log</string>
 	<key>StandardErrorPath</key>
-	<string>/path/to/think-tank-old/prisms-server.log</string>
+	<string>/path/to/think-tank/prisms-server.log</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

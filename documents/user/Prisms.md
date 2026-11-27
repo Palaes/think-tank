@@ -22,7 +22,7 @@ Draw Things does the actual generation. Prisms arranges the parameters, submits 
 - Draw Things model files
 - optional: `realesrgan-ncnn-vulkan` and its models for upscaling
 
-The `install.sh` in the repository root can install Node, `draw-things-cli` and the optional upscaler dependencies. Draw Things is installed separately or with `brew install --cask draw-things`.
+The `install.sh` in the repository root can install Node, `draw-things-cli` and the optional upscaler dependencies. It installs Node, Ollama, ffmpeg and `draw-things-cli` after asking, and offers to open the Real-ESRGAN download. Draw Things is installed separately or with `brew install --cask draw-things`.
 
 ## First Run
 
@@ -80,11 +80,11 @@ Edit `~/ThinkTank/Prisms/settings.json` and reload the page.
 
 - `models`, `LoRAs`, `controls` and `samplers` are grouped by category. The displayed name is the key; the stored value is what Draw Things receives.
 - Spaces in the displayed name become dashes in commands. `DreamShaper 8.0` is `/model: DreamShaper-8.0`.
-- `generationMode` is `CLI` or `HTTP`.
+- `generationMode` is `CLI` or `HTTP`; any other value is passed through as the adapter name, for example `stability`.
 - `drawThingsTool` is the CLI command name or path.
 - `combinedLines` sets the height of the combined prompt box.
 
-The Draw Things models are read from `~/ThinkTank/Prisms/Models/DrawThings`. The upscaler uses the `realesrgan-ncnn-vulkan` command from `PATH` and reads its models from `~/ThinkTank/Prisms/Models/RealESRGAN`. Both paths are resolved through the location registry, so either can be moved by adding an entry to `~/.config/think-tank/locations.json`.
+The Draw Things models are read from `~/ThinkTank/Prisms/Models/DrawThings`. The upscaler binary is read from `~/ThinkTank/Prisms/Tools/realesrgan-ncnn-vulkan` and its models from `~/ThinkTank/Prisms/Models/RealESRGAN`. Both paths are resolved through the location registry, so either can be moved by adding an entry to `~/.config/think-tank/locations.json`.
 
 ## The Combined Prompt
 
@@ -180,7 +180,7 @@ A generation runs when a block contains positive text. `/generate` forces one ev
 3. Write the combined prompt.
 4. Press `generate`.
 
-The number of images depends on `batchCount` and on how many combinations the wildcards produce. The server creates one history entry per generation and queues them in order.
+The number of images depends on `batchCount` and on how many combinations the wildcards produce. `batchCount` is sent to Draw Things once per task, so the model is loaded once and the results arrive together. Each result becomes its own history entry with its own seed, and the queue runs the tasks in order.
 
 If images are selected, they are used as sources. The prompt may refer to `{@source-prompt}` and `{@source-negative}`. The aspect of each source is matched automatically.
 
@@ -202,7 +202,7 @@ The selected images also feed `create project`, `assign params` and the upscaler
 
 ## Projects
 
-A project is a folder under `~/ThinkTank/Prisms`. Each project has its own `history.json`, `queue.json` and image files.
+A project is a folder under `~/ThinkTank/Prisms`. Each project has its own `history.json` and image files. The generation queue is one file at the Prisms root, `queue.json`.
 
 - `create project` moves the selected images into a new project. Select at least one image first.
 - `rename project` renames the folder.
@@ -233,16 +233,19 @@ Prisms runs `realesrgan-ncnn-vulkan` on the source image and adds the result to 
 ```text
 ~/ThinkTank/Prisms
 ├── settings.json
+├── queue.json
 ├── Models
 │   ├── DrawThings
 │   └── RealESRGAN
+├── Tools
+│   └── realesrgan-ncnn-vulkan
 └── <Project>
     ├── history.json
-    ├── queue.json
-    └── <image files>
+    ├── <index>.png
+    └── <index>-small.jpg
 ```
 
-The project history stores the flattened Draw Things parameters and the image name. The queue is persisted, so a server restart resumes the jobs still waiting in it.
+The project history stores the flattened Draw Things parameters and the image name. The queue is persisted, so a server restart resumes the jobs still waiting in it. A job that was already running when the process stopped is reset to pending and requeued on startup.
 
 ## Keyboard
 

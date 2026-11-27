@@ -23,10 +23,22 @@ namespace TaskUtil {
 		element.style.flexShrink = `${initialWidth}`;
 	}
 
-	function addHeader(container: HTMLElement, parent: HTMLElement, taskData: GenParam, moveCallback: any, removeCallback: any): void {
+	function addHeader(container: HTMLElement, parent: HTMLElement, genData: GenData, moveCallback: any, removeCallback: any): void {
+		const taskData = genData.taskData;
 		const header = document.createElement("div");
 		header.classList.add("itemHeader");
 		parent.appendChild(header);
+
+		if (genData.imageName) {
+			UIUtil.addViewIcon(header, genData.imageName, event => {
+				if (event.ctrlKey || event.metaKey) {
+					window.open(SDConnector.imageURL(genData.imageName), "_blank");
+				} else {
+					UIUtil.setFullScreen(parent, true);
+				}
+				event.stopPropagation();
+			});
+		}
 
 		UIUtil.addCopyPromptIcon(header, taskData, event => {
 			SDControl.applyParameters({
@@ -43,6 +55,28 @@ namespace TaskUtil {
 			event.stopPropagation();
 		});
 
+		UIUtil.addApplyResolutionIcon(header, taskData, event => {
+			SDControl.applyParameters({
+				width: taskData.width,
+				height: taskData.height,
+				hiRes: taskData.hiRes,
+				hiResWidth: taskData.hiResWidth,
+				hiResHeight: taskData.hiResHeight,
+				hiResStrength: taskData.hiResStrength,
+				tiling: taskData.tiling,
+				tilingSize: taskData.tilingSize,
+				tilingOverlap: taskData.tilingOverlap,
+				customSizeEmbed: taskData.customSizeEmbed,
+				originalWidth: taskData.originalWidth,
+				originalHeight: taskData.originalHeight,
+				targetWidth: taskData.targetWidth,
+				targetHeight: taskData.targetHeight,
+				negativeWidth: taskData.negativeWidth,
+				negativeHeight: taskData.negativeHeight
+			});
+			event.stopPropagation();
+		});
+
 		UIUtil.addCopyParamIcon(header, taskData, event => {
 			SDControl.applyParameters({
 				...taskData,
@@ -50,7 +84,24 @@ namespace TaskUtil {
 				positivePrompt: undefined,
 				negativePrompt: undefined,
 				batchCount: undefined,
-				seed: undefined
+				seed: undefined,
+				// the resolution has its own icon
+				width: undefined,
+				height: undefined,
+				hiRes: undefined,
+				hiResWidth: undefined,
+				hiResHeight: undefined,
+				hiResStrength: undefined,
+				tiling: undefined,
+				tilingSize: undefined,
+				tilingOverlap: undefined,
+				customSizeEmbed: undefined,
+				originalWidth: undefined,
+				originalHeight: undefined,
+				targetWidth: undefined,
+				targetHeight: undefined,
+				negativeWidth: undefined,
+				negativeHeight: undefined
 			});
 			event.stopPropagation();
 		});
@@ -93,10 +144,10 @@ namespace TaskUtil {
 		}
 	}
 
-	function createGenericWrapper(container: HTMLElement, taskData: GenParam, moveCallback: any, removeCallback: any): HTMLElement {
+	function createGenericWrapper(container: HTMLElement, genData: GenData, moveCallback: any, removeCallback: any): HTMLElement {
 		const result = document.createElement("div");
-		addFlexStyle(result, taskData);
-		addHeader(container, result, taskData, moveCallback, removeCallback);
+		addFlexStyle(result, genData.taskData);
+		addHeader(container, result, genData, moveCallback, removeCallback);
 		return result;
 	}
 
@@ -122,7 +173,7 @@ namespace TaskUtil {
 	}
 
 	export function createWaitingWrapper(container: HTMLElement, genData: GenData): HTMLElement {
-		const result = createGenericWrapper(container, genData.taskData, null, () => SDControl.removeTask(genData.ID));
+		const result = createGenericWrapper(container, genData, null, () => SDControl.removeTask(genData.ID));
 		result.classList.add("itemWrapper");
 
 		const content = document.createElement("div");
@@ -135,7 +186,7 @@ namespace TaskUtil {
 	}
 
 	export function createRunningWrapper(container: HTMLElement, genData: GenData): HTMLElement {
-		const result = createGenericWrapper(container, genData.taskData, null, () => SDControl.removeTask(genData.ID));
+		const result = createGenericWrapper(container, genData, null, () => SDControl.removeTask(genData.ID));
 		result.classList.add("itemWrapper");
 		result.classList.add("running");
 
@@ -157,7 +208,7 @@ namespace TaskUtil {
 	}
 
 	export function createErrorWrapper(container: HTMLElement, genData: GenData): HTMLElement {
-		const result = createGenericWrapper(container, genData.taskData, null, () => SDControl.removeTask(genData.ID));
+		const result = createGenericWrapper(container, genData, null, () => SDControl.removeTask(genData.ID));
 		result.classList.add("itemWrapper");
 		result.classList.add("error");
 
@@ -171,11 +222,20 @@ namespace TaskUtil {
 	}
 
 	export function createImageWrapper(container: HTMLElement, genData: GenData): HTMLElement {
-		const result = createGenericWrapper(container, genData.taskData, (movement: Movement) => SDConnector.moveGen(genData.ID, movement), () => SDControl.removeTask(genData.ID));
+		const result = createGenericWrapper(container, genData, (movement: Movement) => SDConnector.moveGen(genData.ID, movement), () => SDControl.removeTask(genData.ID));
 		result.classList.add("imageWrapper");
 
 		const image = document.createElement("img");
-		image.src = SDConnector.imageURL(genData.imageName);
+		const fullSource = SDConnector.imageURL(genData.imageName);
+		const thumbnailSource = SDConnector.thumbnailURL(genData.imageName);
+		image.setAttribute("data-full", fullSource);
+		image.setAttribute("data-thumbnail", thumbnailSource);
+		// without a thumbnail the gallery falls back to the full image
+		image.addEventListener("error", () => {
+			image.setAttribute("data-thumbnail", fullSource);
+			image.src = fullSource;
+		}, { once: true });
+		image.src = thumbnailSource;
 		result.appendChild(image);
 
 		const content = document.createElement("div");
@@ -186,6 +246,11 @@ namespace TaskUtil {
 
 		result.addEventListener("click", event => {
 			event.stopPropagation();
+			// the curtain closes on any click of itself
+			if (result.classList.contains("FullScreen")) {
+				toggleFullScreen(result);
+				return;
+			}
 			if (touchDevice) {
 				const selected = SDControl.toggleSelection(genData);
 				result.classList.toggle("selected", selected);
@@ -214,8 +279,8 @@ namespace TaskUtil {
 					const prevElement = result.previousElementSibling;
 					if (prevElement) {
 						if (prevElement.classList.contains("imageWrapper")) {
-							prevElement.classList.add("FullScreen");
-							result.classList.remove("FullScreen");
+							UIUtil.setFullScreen(prevElement as HTMLElement, true);
+							UIUtil.setFullScreen(result, false);
 							event.stopImmediatePropagation();
 							event.preventDefault();
 						}
@@ -224,8 +289,8 @@ namespace TaskUtil {
 					const nextElement = result.nextElementSibling;
 					if (nextElement) {
 						if (nextElement.classList.contains("imageWrapper")) {
-							nextElement.classList.add("FullScreen");
-							result.classList.remove("FullScreen");
+							UIUtil.setFullScreen(nextElement as HTMLElement, true);
+							UIUtil.setFullScreen(result, false);
 							event.stopImmediatePropagation();
 							event.preventDefault();
 						}
@@ -238,11 +303,7 @@ namespace TaskUtil {
 	}
 
 	function toggleFullScreen(result: HTMLElement): void {
-		if (result.classList.contains("FullScreen")) {
-			result.classList.remove("FullScreen");
-		} else {
-			result.classList.add("FullScreen");
-		}
+		UIUtil.setFullScreen(result, result.classList.contains("FullScreen") == false);
 	}
 
 	function progressOf(genData: GenData): TaskProgress {

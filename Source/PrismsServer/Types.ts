@@ -30,7 +30,8 @@ interface ServerGenData {
 
 interface GenJob {
 	project: string;
-	ID: number;
+	ID?: number;
+	IDs?: number[];
 	taskData: TaskData;
 }
 

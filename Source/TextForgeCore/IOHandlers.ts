@@ -2,7 +2,6 @@
 
 class IOHandlers {
 	public static async add(state: ExecutionState, value: string, target: string): Promise<void> {
-		// value = await state.expandValue(value);
 		target = await state.expandName(target);
 		state.getChannel(target).write(value);
 	}
@@ -16,7 +15,6 @@ class IOHandlers {
 		for await (let text of input.read()) {
 			state.increment("index");
 			state.increment("count");
-			// text = await state.expandValue(text);
 			target = await state.expandName(target);
 			const output = state.getChannel(target);
 			await output.write(text);
@@ -48,7 +46,6 @@ class IOHandlers {
 		for await (let text of input.read()) {
 			state.increment("index");
 			state.increment("count");
-			// text = await state.expandValue(text);
 			target = await state.expandName(target);
 			const output = state.getChannel(target);
 			await output.write(text);

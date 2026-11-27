@@ -303,11 +303,6 @@ namespace SDControl {
 		return selectedIDs.has(genData.ID);
 	}
 
-	export function addSelection(genData: GenData): void {
-		selectedIDs.add(genData.ID);
-		selectionAnchor = genData.ID;
-	}
-
 	// Select only the clicked image, or deselect it when it already is the
 	// single selected one.
 	export function selectExclusive(genData: GenData): boolean {
@@ -510,14 +505,14 @@ namespace SDControl {
 
 	// Toggle the full screen preview at the newest selected image.
 	function togglePreview(): void {
-		const full = document.querySelector(".FullScreen");
+		const full = document.querySelector(".FullScreen") as HTMLElement;
 		if (full) {
-			full.classList.remove("FullScreen");
+			UIUtil.setFullScreen(full, false);
 			return;
 		}
 		for (const child of container.children) {
 			if (child.classList.contains("imageWrapper") && child.classList.contains("selected")) {
-				child.classList.add("FullScreen");
+				UIUtil.setFullScreen(child as HTMLElement, true);
 				return;
 			}
 		}
@@ -736,6 +731,8 @@ namespace SDControl {
 		copyParamsButton.addEventListener("click", () => executeCopyParams());
 		const pasteParamsButton = document.getElementById("pasteParams");
 		pasteParamsButton.addEventListener("click", () => executePasteParams());
+		const correctSelectionButton = document.getElementById("correctSelection");
+		correctSelectionButton.addEventListener("click", () => correctSelection());
 
 		const generateButton = document.getElementById("generate");
 		generateButton.addEventListener("click", () => addAll(randomizeCheckBox.checked));
@@ -886,10 +883,6 @@ namespace SDControl {
 			addGroupsTo(settings.samplers, document.getElementById("sampler"));
 			const combinedArea = document.getElementById("combined") as HTMLTextAreaElement;
 			combinedArea.rows = settings.combinedLines;
-			// const positiveArea = document.getElementById("positive") as HTMLTextAreaElement;
-			// positiveArea.rows = settings.positiveLines;
-			// const negativeArea = document.getElementById("negative") as HTMLTextAreaElement;
-			// negativeArea.rows = settings.negativeLines;
 			modelCatalogue = createCatalogue("models", settings.models, CKPTCatalogue);
 			loraCatalogue = createCatalogue("LoRAs", settings.LoRAs, CKPTCatalogue);
 			controlCatalogue = createCatalogue("controls", settings.controls, CKPTCatalogue);
@@ -1056,10 +1049,12 @@ namespace SDControl {
 	}
 
 	async function upscaleSelection(model: string): Promise<void> {
+		// the flags come from the checkboxes, the rest from the selected entry
+		const options = createTaskData();
 		for (const ID of selectedIDs) {
 			const genData = genDataByID.get(ID);
 			if (genData) {
-				const taskData = { ...genData.taskData as GenParam, type: "upscale" };
+				const taskData = { ...genData.taskData as GenParam, type: "upscale", fixColors: options.fixColors, fixContrast: options.fixContrast, fixRadius: options.fixRadius };
 				taskData.sourceImage = `${SDConnector.project}/${genData.imageName.split("?")[0]}`;
 				taskData.upscaleModel = model;
 				await submitTask(taskData);
@@ -1067,6 +1062,50 @@ namespace SDControl {
 		}
 		upscalerList.value = "";
 		pollHistory();
+	}
+
+	// Correct the selected images towards the one that sits first in the
+	// history, which stays as it is and becomes the reference for the others.
+	async function correctSelection(): Promise<void> {
+		const options = createTaskData();
+		if (options.fixColors == false && options.fixContrast == false) {
+			window.alert("enable fix colors or fix contrast first");
+			return;
+		}
+		const IDs = selectionInHistoryOrder();
+		if (IDs.length < 2) {
+			window.alert("select at least two images, the first one in the history is the reference");
+			return;
+		}
+		const reference = genDataByID.get(IDs[0]);
+		if (reference == null || reference.status != "done" || reference.imageName == null) {
+			window.alert("the reference image is not finished yet");
+			return;
+		}
+		const referenceImage = `${SDConnector.project}/${reference.imageName.split("?")[0]}`;
+		for (const ID of IDs.slice(1)) {
+			const genData = genDataByID.get(ID);
+			if (genData && genData.status == "done" && genData.imageName) {
+				const taskData = { ...genData.taskData as GenParam, type: "correct", fixColors: options.fixColors, fixContrast: options.fixContrast, fixRadius: options.fixRadius };
+				taskData.sourceImage = `${SDConnector.project}/${genData.imageName.split("?")[0]}`;
+				taskData.referenceImage = referenceImage;
+				await submitTask(taskData);
+			}
+		}
+		pollHistory();
+	}
+
+	// The selected images in the order the history holds them. The grid shows
+	// the newest first, so the rendered order runs the other way.
+	function selectionInHistoryOrder(): number[] {
+		const result: number[] = [];
+		const rendered = allSelectionIDs();
+		for (let i = rendered.length; i-- > 0;) {
+			if (selectedIDs.has(rendered[i])) {
+				result.push(rendered[i]);
+			}
+		}
+		return result;
 	}
 
 	let importing = false;

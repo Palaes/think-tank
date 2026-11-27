@@ -110,6 +110,7 @@ namespace LibraryUtil {
 				result.push(folder);
 			}
 		}
+		result.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
 		return result;
 	}
 }

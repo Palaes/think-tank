@@ -42,26 +42,6 @@ class InputDisabler {
 		this.updateAll(this.states[group] ?? 0);
 	}
 
-	public silenceGroup(group: string): void {
-		if (this.states[group] > 1) {
-			return;
-		}
-		this.states[group] = 1;
-		if (group == this.current) {
-			this.updateAll(this.states[group]);
-		}
-	}
-
-	public wakeGroup(group: string): void {
-		if (this.states[group] > 1) {
-			return;
-		}
-		this.states[group] = 0;
-		if (group == this.current) {
-			this.updateAll(this.states[group]);
-		}
-	}
-
 	public disableGroup(group: string): void {
 		this.states[group] = 2;
 		if (group == this.current) {

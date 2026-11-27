@@ -46,6 +46,14 @@ interface DTSImageGenParams {
 	hiresFixWidth?: number;
 	hiresFixHeight?: number;
 	hiresFixStrength?: number;
+	tiledDecoding?: boolean;
+	decodingTileWidth?: number;
+	decodingTileHeight?: number;
+	decodingTileOverlap?: number;
+	tiledDiffusion?: boolean;
+	diffusionTileWidth?: number;
+	diffusionTileHeight?: number;
+	diffusionTileOverlap?: number;
 	originalImageWidth?: number;
 	originalImageHeight?: number;
 	targetImageWidth?: number;
@@ -108,7 +116,15 @@ namespace DTCLIAdapter {
 			shift: params.shift,
 			stochasticSamplingGamma: params.sss,
 			strength: params.strength,
-			hiresFixStrength: params.hiResStrength
+			hiresFixStrength: params.hiResStrength,
+			tiledDecoding: params.tiled,
+			decodingTileWidth: params.tileSize,
+			decodingTileHeight: params.tileSize,
+			decodingTileOverlap: params.tileOverlap,
+			tiledDiffusion: params.tiled,
+			diffusionTileWidth: params.tileSize,
+			diffusionTileHeight: params.tileSize,
+			diffusionTileOverlap: params.tileOverlap
 		};
 		if (params.hiRes) {
 			result.hiresFix = true;
@@ -157,6 +173,9 @@ namespace DTCLIAdapter {
 			sss: data.stochasticSamplingGamma,
 			strength: data.strength,
 			hiResStrength: data.hiresFixStrength,
+			tiled: data.tiledDiffusion ?? false,
+			tileSize: data.diffusionTileWidth,
+			tileOverlap: data.diffusionTileOverlap,
 			customSizeEmbed: data.originalImageWidth != null
 		};
 		if (data.hiresFix) {
@@ -189,7 +208,7 @@ namespace DTCLIAdapter {
 		}
 	}
 
-	export async function generate(data: DTSImageGenParams, outputPath: string, signal: AbortSignal, onProgress?: ProgressHandler): Promise<string> {
+	export async function generate(data: DTSImageGenParams, outputPath: string, signal: AbortSignal, onProgress?: ProgressHandler): Promise<string[]> {
 		const tool = data.APITool ?? "draw-things-cli";
 		const config = { ...data };
 		delete config.APITool;
@@ -233,7 +252,16 @@ namespace DTCLIAdapter {
 		}
 	}
 
-	function spawn(tool: string, args: string[], outputPath: string, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<string> {
+	function spawn(tool: string, args: string[], outputPath: string, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<string[]> {
+		const directory = NodeUtil.path.dirname(outputPath);
+		const before = new Set<string>();
+		try {
+			for (const name of NodeUtil.readDirSync(directory)) {
+				before.add(name);
+			}
+		} catch {
+			// the output directory may not exist yet
+		}
 		const child = NodeUtil.process.spawn(tool, args);
 		return new Promise((resolve, reject) => {
 			let stderr = "";
@@ -276,12 +304,23 @@ namespace DTCLIAdapter {
 					console.error(`draw-things-cli failed with code ${code}`);
 					reject(new Error(`draw-things-cli failed: ${stderr}`));
 				} else {
+					const paths = collectOutputPaths(outputPath, before);
+					if (paths.length == 0) {
+						reject(new Error(`Output file not found: ${outputPath}`));
+						return;
+					}
 					try {
-						if (NodeUtil.fs.existsSync(outputPath) == false) {
-							reject(new Error(`Output file not found: ${outputPath}`));
-							return;
+						const images = paths.map(path => NodeUtil.readFileSync(path).toString("base64"));
+						for (const path of paths) {
+							if (path != outputPath) {
+								try {
+									NodeUtil.removeSync(path);
+								} catch {
+									// the extra output may already be gone
+								}
+							}
 						}
-						resolve(NodeUtil.readFileSync(outputPath).toString("base64"));
+						resolve(images);
 					} catch (error) {
 						reject(new Error(`Failed to read output image: ${error}`));
 					}
@@ -295,6 +334,44 @@ namespace DTCLIAdapter {
 				reject(error);
 			});
 		});
+	}
+
+	// The CLI writes batch outputs beside the requested path. New image files in
+	// the directory are the batch, with the requested path first when present.
+	function collectOutputPaths(outputPath: string, before: Set<string>): string[] {
+		const directory = NodeUtil.path.dirname(outputPath);
+		const base = NodeUtil.path.basename(outputPath);
+		let names: string[] = [];
+		try {
+			names = NodeUtil.readDirSync(directory);
+		} catch {
+			names = [];
+		}
+		const result: string[] = [];
+		let baseFound = false;
+		for (const name of names) {
+			if (before.has(name)) {
+				continue;
+			}
+			if (name == base) {
+				baseFound = true;
+				continue;
+			}
+			if (name.endsWith(".input.png")) {
+				continue;
+			}
+			if (/\.(png|jpe?g|webp)$/i.test(name) == false) {
+				continue;
+			}
+			result.push(name);
+		}
+		result.sort();
+		if (baseFound) {
+			result.unshift(base);
+		} else if (result.length == 0 && NodeUtil.fs.existsSync(outputPath)) {
+			result.push(base);
+		}
+		return result.map(name => NodeUtil.getPath(directory, name));
 	}
 
 	// The last percentage or step fraction in the recent output, as 0 to 100.

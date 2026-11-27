@@ -45,6 +45,14 @@ interface DTHImageGenParams {
 	hires_fix_width?: number;
 	hires_fix_height?: number;
 	hires_fix_strength?: number;
+	tiled_decoding?: boolean;
+	decoding_tile_width?: number;
+	decoding_tile_height?: number;
+	decoding_tile_overlap?: number;
+	tiled_diffusion?: boolean;
+	diffusion_tile_width?: number;
+	diffusion_tile_height?: number;
+	diffusion_tile_overlap?: number;
 	original_width?: number;
 	original_height?: number;
 	target_width?: number;
@@ -79,7 +87,15 @@ namespace DTHTTPAdapter {
 			shift: params.shift,
 			stochastic_sampling_gamma: params.sss,
 			strength: params.strength,
-			hires_fix_strength: params.hiResStrength
+			hires_fix_strength: params.hiResStrength,
+			tiled_decoding: params.tiled,
+			decoding_tile_width: params.tileSize,
+			decoding_tile_height: params.tileSize,
+			decoding_tile_overlap: params.tileOverlap,
+			tiled_diffusion: params.tiled,
+			diffusion_tile_width: params.tileSize,
+			diffusion_tile_height: params.tileSize,
+			diffusion_tile_overlap: params.tileOverlap
 		};
 		if (params.hiRes) {
 			result.hires_fix = true;
@@ -127,6 +143,9 @@ namespace DTHTTPAdapter {
 			sss: data.stochastic_sampling_gamma,
 			strength: data.strength,
 			hiResStrength: data.hires_fix_strength,
+			tiled: data.tiled_diffusion ?? false,
+			tileSize: data.diffusion_tile_width,
+			tileOverlap: data.diffusion_tile_overlap,
 			customSizeEmbed: data.original_width != null
 		};
 		if (data.hires_fix) {
@@ -159,7 +178,7 @@ namespace DTHTTPAdapter {
 		}
 	}
 
-	export async function generate(data: DTHImageGenParams, outputPath: string, signal: AbortSignal): Promise<string> {
+	export async function generate(data: DTHImageGenParams, outputPath: string, signal: AbortSignal): Promise<string[]> {
 		const config = { ...data };
 		delete config.APIHost;
 		delete config.inputMode;
@@ -167,10 +186,10 @@ namespace DTHTTPAdapter {
 		if (data.inputImage) {
 			config.init_images = [ readInputImage(data) ];
 			const response = await forward(data.APIHost, img2imgEndpoint, "POST", JSON.stringify(config), signal);
-			return response.images[0];
+			return response.images ?? [];
 		}
 		const response = await forward(data.APIHost, generationEndpoint, "POST", JSON.stringify(config), signal);
-		return response.images[0];
+		return response.images ?? [];
 	}
 
 	function readInputImage(data: DTHImageGenParams): string {

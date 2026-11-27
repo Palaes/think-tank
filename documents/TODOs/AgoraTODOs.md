@@ -1,18 +1,17 @@
 # Current – Valid
 
-- Redistribute real-esrgan-ncc-vulkan?
+- Redistribute realesrgan-ncnn-vulkan?
 - Utilize decision models and fast local deciders
 - Provide examples in documentations
 - Add screenshots to documentations
 - Create a true documentation page
-- Update this TODO
 
 # Random - Check
 
 - Description of the main message flow (setting based - does it include time, etc)
 - Check all defaults writing or perhaps include a starting data folder in the repo
-+ Possibly create an install script
-- review URI encode trhing
+
+- review URI encode thing
 - Description prefix with filename
 
 Look at [AgoraUtil.ts](../../Source/AgoraServer/AgoraUtil.ts)
@@ -46,7 +45,7 @@ ProcessUtil.edit(chatID, index, entries):
 Empty message handling:
 - Solution 1:
 	- Send message for empty content too
-	- Handle double-new-lin in such cases
+	- Handle double-new-line in such cases
 - Redesign context concept
 	- Group entries sent in one message
 	- Lots of collateral code changes
@@ -54,7 +53,7 @@ Empty message handling:
 Attachment and result display:
 - minimum box size
 - maximum box width
-- allow multiple attachements next to each other in the UI
+- allow multiple attachments next to each other in the UI
 
 - streamInfo and streamError
 - add error role to ContextRoles
@@ -62,24 +61,20 @@ Attachment and result display:
 
 ## Agora Server – Models
 
-+ Capability parameters for models
-+ Action support params for Arks
 - per-model think param dictionary
 
 ## Agora Server – Memory
 
-+ Dropping older active memories
+- Dropping older active memories
 - Automatic memory consolidation
-	+ Set up scheduling
 	- add memory-version or some sort of cleanup book-keeping
 	- edit memories in batch to prevent topic bleed-through
 	- create prose summary for the very oldest memories
 - Save memory tagline to catalogue
 - cleaner parsing of generated memory
-+ Implement blocked memory mechanism
-+ Improve memory recall based on recency and weight
+
 - topic change detection after every user message
-	- Insterts tag before entry
+	- Inserts tag before entry
 	- Generate memory instantly?
 	- Keep it combed into context?
 
@@ -95,8 +90,8 @@ New actions:
 - @doc write ID \n text with multiple lines
 - @doc write ID:Line \n text with multiple lines
 - @doc write ID:From:To \n text with multiple lines
-- @dic rename ID new
-- negative indices allowed including negativ 0
+- @doc rename ID new
+- negative indices allowed including negative 0
 
 ## Agora Server – Idea
 
@@ -120,7 +115,7 @@ Process wakeup:
 	- updated time
 
 Report wakeup:
-- new inshights
+- new insights
 - dormant ideas
 
 New actions:
@@ -132,15 +127,12 @@ New actions:
 
 - Random chat wakeup to allow Ark to write
 - Limit iteration and wakeup amount
-+ Per chat and per Ark configuring
-+ Better prompt and chat context creation
-+ Two-tier image and document description
 
 Dreaming workshop:
 - Schedules dreaming cycles
 - chooses random sentences and expressions from memory
-- appends them ideas from web shearch based on them
-- builds a dream-stroy from those bits and pieces
+- appends them ideas from web search based on them
+- builds a dream-story from those bits and pieces
 - creates a final memory from the dream
 
 Canonical ordering:
@@ -160,8 +152,8 @@ Canonical ordering:
 - document description insert handling
 - implement image catalogue corrections
 - implement document catalogue corrections
-- Do not descript attachments immediately
-- Implement promp parts based dynamic prompting
+- Do not describe attachments immediately
+- Implement prompt parts based dynamic prompting
 - Implement image and document search action
 - Web workshop maxLength and maxCount come from settings
 - convertUserEntry is asymmetric to the other forwards
@@ -169,12 +161,12 @@ Canonical ordering:
 - Regex search for TODO workshop too
 - Process image as:
 	- ID-Large.jpeg with 1536 size
-	- ID-Thimb.jpeg with 768 size
+	- ID-Thumb.jpeg with 768 size
 
 Attachment description pipeline:
 - uploads are saved with an empty short
 	- the chat renders a blank block
-	- featch from the server to resolve
+	- fetch from the server to resolve
 
 ## Agora Server – Generation
 
@@ -223,7 +215,6 @@ Group chat implementation:
 
 ## Agora UI – Settings
 
-+ settings sidebar toggle
 - extra system prompt
 - icons for model capabilities
 - Allow grouping models too
@@ -233,7 +224,6 @@ Group chat implementation:
 
 - Click away while generate should stop streaming
 - Check all disable input places
-+ Click away should close the settings menu
 - better actions status messages
 
 ## Going for Namespaces
@@ -243,13 +233,14 @@ namespace ImageWorkshop {
 	interface Settings {
 		enabled: boolean;
 		lastIndex: number;
-		convertLLMCommand: string;
-		convertThumbCommand: string;
+		convertLargeCommand: string;
+		convertSmallCommand: string;
 		prompt: string;
 	}
 
 	interface Entry {
 		time: number;
+		title: string;
 		short: string,
 		long: string;
 		ext: string;
@@ -262,8 +253,8 @@ namespace ImageWorkshop {
 	const defaults: Settings = {
 		enabled: true,
 		lastIndex: 0,
-		convertLLMCommand: "",
-		convertThumbCommand: "",
+		convertLargeCommand: "",
+		convertSmallCommand: "",
 		prompt: "Describe this image, plain text, no formatting.\n\nUse this template:\n\nShort: [one line summary]\n[detailed description of the image]"
 	};
 

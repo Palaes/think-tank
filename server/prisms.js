@@ -1369,6 +1369,7 @@ var GenMetadata;
         taskData.loras = (taskData.loras || []).filter(item => item != null);
         taskData.controls = (taskData.controls || []).filter(item => item != null);
         delete taskData.sourceImage;
+        delete taskData.referenceImage;
     }
     GenMetadata.normalize = normalize;
     function hasOwnSizeEmbed(taskData, width, height) {
@@ -1396,6 +1397,453 @@ var GenMetadata;
         return String(value);
     }
 })(GenMetadata || (GenMetadata = {}));
+var PNGCodec;
+(function (PNGCodec) {
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    function decode(data, inflate) {
+        checkSignature(data);
+        const header = readHeader(data);
+        if (header.bitDepth != 8) {
+            throw new Error(`unsupported PNG bit depth ${header.bitDepth}`);
+        }
+        if (header.interlace != 0) {
+            throw new Error("interlaced PNG is not supported");
+        }
+        const channels = channelCount(header.colorType);
+        const compressed = readPixels(data, header);
+        const raw = inflate(compressed);
+        const stride = header.width * channels;
+        const pixels = new Uint8Array(header.width * header.height * 4);
+        let previous = new Uint8Array(stride);
+        let current = new Uint8Array(stride);
+        let position = 0;
+        for (let y = 0; y < header.height; ++y) {
+            if (position + 1 + stride > raw.length) {
+                throw new Error("truncated PNG data");
+            }
+            const filter = raw[position];
+            position += 1;
+            current.set(raw.subarray(position, position + stride));
+            position += stride;
+            applyFilter(current, previous, filter, channels);
+            writeRow(pixels, current, y, header.width, header.colorType, channels);
+            const swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return { width: header.width, height: header.height, pixels };
+    }
+    PNGCodec.decode = decode;
+    function encode(image, deflate) {
+        const rowLength = image.width * 4;
+        const raw = new Uint8Array(image.height * (rowLength + 1));
+        let position = 0;
+        for (let y = 0; y < image.height; ++y) {
+            raw[position] = 0;
+            position += 1;
+            const start = y * rowLength;
+            raw.set(image.pixels.subarray(start, start + rowLength), position);
+            position += rowLength;
+        }
+        const header = new Uint8Array(13);
+        writeU32(header, 0, image.width);
+        writeU32(header, 4, image.height);
+        header[8] = 8;
+        header[9] = 6;
+        const chunks = [
+            createChunk("IHDR", header),
+            createChunk("IDAT", deflate(raw)),
+            createChunk("IEND", new Uint8Array(0))
+        ];
+        let length = signature.length;
+        for (const chunk of chunks) {
+            length += chunk.length;
+        }
+        const result = new Uint8Array(length);
+        result.set(signature, 0);
+        let offset = signature.length;
+        for (const chunk of chunks) {
+            result.set(chunk, offset);
+            offset += chunk.length;
+        }
+        return result;
+    }
+    PNGCodec.encode = encode;
+    function checkSignature(data) {
+        if (data.length < signature.length) {
+            throw new Error("not a PNG file");
+        }
+        for (let i = 0; i < signature.length; ++i) {
+            if (data[i] != signature[i]) {
+                throw new Error("not a PNG file");
+            }
+        }
+    }
+    function readHeader(data) {
+        const result = { width: 0, height: 0, bitDepth: 0, colorType: 0, interlace: 0 };
+        if (data.length < 33) {
+            throw new Error("truncated PNG header");
+        }
+        result.width = readU32(data, 16);
+        result.height = readU32(data, 20);
+        result.bitDepth = data[24];
+        result.colorType = data[25];
+        result.interlace = data[28];
+        return result;
+    }
+    function readPixels(data, header) {
+        const parts = [];
+        let length = 0;
+        let position = 8;
+        while (position + 8 <= data.length) {
+            const size = readU32(data, position);
+            const kind = readKind(data, position + 4);
+            const body = position + 8;
+            if (kind == "IDAT") {
+                parts.push(data.subarray(body, body + size));
+                length += size;
+            }
+            if (kind == "IEND") {
+                break;
+            }
+            position = body + size + 4;
+        }
+        if (parts.length == 0) {
+            throw new Error("PNG has no image data");
+        }
+        const result = new Uint8Array(length);
+        let offset = 0;
+        for (const part of parts) {
+            result.set(part, offset);
+            offset += part.length;
+        }
+        return result;
+    }
+    function readKind(data, position) {
+        return String.fromCharCode(data[position], data[position + 1], data[position + 2], data[position + 3]);
+    }
+    function channelCount(colorType) {
+        switch (colorType) {
+            case 0:
+                return 1;
+            case 2:
+                return 3;
+            case 4:
+                return 2;
+            case 6:
+                return 4;
+        }
+        throw new Error(`unsupported PNG color type ${colorType}`);
+    }
+    function applyFilter(line, previous, filter, channels) {
+        switch (filter) {
+            case 0:
+                return;
+            case 1:
+                for (let i = channels; i < line.length; ++i) {
+                    line[i] = (line[i] + line[i - channels]) & 255;
+                }
+                return;
+            case 2:
+                for (let i = 0; i < line.length; ++i) {
+                    line[i] = (line[i] + previous[i]) & 255;
+                }
+                return;
+            case 3:
+                for (let i = 0; i < line.length; ++i) {
+                    const left = i >= channels ? line[i - channels] : 0;
+                    line[i] = (line[i] + ((left + previous[i]) >>> 1)) & 255;
+                }
+                return;
+            case 4:
+                for (let i = 0; i < line.length; ++i) {
+                    const left = i >= channels ? line[i - channels] : 0;
+                    const above = previous[i];
+                    const corner = i >= channels ? previous[i - channels] : 0;
+                    line[i] = (line[i] + paeth(left, above, corner)) & 255;
+                }
+                return;
+        }
+        throw new Error(`unsupported PNG filter ${filter}`);
+    }
+    function paeth(left, above, corner) {
+        const estimate = left + above - corner;
+        const distanceLeft = Math.abs(estimate - left);
+        const distanceAbove = Math.abs(estimate - above);
+        const distanceCorner = Math.abs(estimate - corner);
+        if (distanceLeft <= distanceAbove && distanceLeft <= distanceCorner) {
+            return left;
+        }
+        if (distanceAbove <= distanceCorner) {
+            return above;
+        }
+        return corner;
+    }
+    function writeRow(target, line, y, width, colorType, channels) {
+        const rowOffset = y * width * 4;
+        for (let x = 0; x < width; ++x) {
+            const offset = rowOffset + x * 4;
+            const source = x * channels;
+            switch (colorType) {
+                case 0:
+                    target[offset] = target[offset + 1] = target[offset + 2] = line[source];
+                    target[offset + 3] = 255;
+                    break;
+                case 2:
+                    target[offset] = line[source];
+                    target[offset + 1] = line[source + 1];
+                    target[offset + 2] = line[source + 2];
+                    target[offset + 3] = 255;
+                    break;
+                case 4:
+                    target[offset] = target[offset + 1] = target[offset + 2] = line[source];
+                    target[offset + 3] = line[source + 1];
+                    break;
+                case 6:
+                    target[offset] = line[source];
+                    target[offset + 1] = line[source + 1];
+                    target[offset + 2] = line[source + 2];
+                    target[offset + 3] = line[source + 3];
+                    break;
+            }
+        }
+    }
+    function readU32(data, position) {
+        return ((data[position] << 24) | (data[position + 1] << 16) | (data[position + 2] << 8) | data[position + 3]) >>> 0;
+    }
+    function writeU32(data, position, value) {
+        data[position] = (value >>> 24) & 255;
+        data[position + 1] = (value >>> 16) & 255;
+        data[position + 2] = (value >>> 8) & 255;
+        data[position + 3] = value & 255;
+    }
+    function createChunk(kind, body) {
+        const result = new Uint8Array(body.length + 12);
+        writeU32(result, 0, body.length);
+        for (let i = 0; i < 4; ++i) {
+            result[4 + i] = kind.charCodeAt(i);
+        }
+        result.set(body, 8);
+        writeU32(result, body.length + 8, crc32(result.subarray(4, body.length + 8)));
+        return result;
+    }
+    let crcTable = null;
+    function crc32(data) {
+        if (crcTable == null) {
+            crcTable = new Uint32Array(256);
+            for (let i = 0; i < 256; ++i) {
+                let value = i;
+                for (let bit = 0; bit < 8; ++bit) {
+                    if (value & 1) {
+                        value = 0xedb88320 ^ (value >>> 1);
+                    }
+                    else {
+                        value = value >>> 1;
+                    }
+                }
+                crcTable[i] = value;
+            }
+        }
+        let result = 0xffffffff;
+        for (let i = 0; i < data.length; ++i) {
+            result = crcTable[(result ^ data[i]) & 255] ^ (result >>> 8);
+        }
+        return (result ^ 0xffffffff) >>> 0;
+    }
+})(PNGCodec || (PNGCodec = {}));
+var Blur;
+(function (Blur) {
+    function boxRadius(sigma) {
+        return Math.max(0, Math.round((Math.sqrt(1 + 4 * sigma * sigma) - 1) / 2));
+    }
+    Blur.boxRadius = boxRadius;
+    function gaussian(plane, width, height, sigma) {
+        const radius = boxRadius(sigma);
+        if (radius == 0) {
+            return plane;
+        }
+        let result = plane;
+        for (let pass = 0; pass < 3; ++pass) {
+            result = boxPass(result, width, height, radius, true);
+            result = boxPass(result, width, height, radius, false);
+        }
+        return result;
+    }
+    Blur.gaussian = gaussian;
+    function boxPass(plane, width, height, radius, horizontal) {
+        const result = new Float32Array(plane.length);
+        const length = horizontal ? width : height;
+        const lines = horizontal ? height : width;
+        const size = radius * 2 + 1;
+        for (let line = 0; line < lines; ++line) {
+            let sum = 0;
+            for (let offset = -radius; offset <= radius; ++offset) {
+                sum += plane[index(line, offset, width, length, horizontal)];
+            }
+            for (let position = 0; position < length; ++position) {
+                result[index(line, position, width, length, horizontal)] = sum / size;
+                sum += plane[index(line, position + radius + 1, width, length, horizontal)];
+                sum -= plane[index(line, position - radius, width, length, horizontal)];
+            }
+        }
+        return result;
+    }
+    function index(line, position, width, length, horizontal) {
+        let clamped = position;
+        if (clamped < 0) {
+            clamped = 0;
+        }
+        else if (clamped >= length) {
+            clamped = length - 1;
+        }
+        if (horizontal) {
+            return line * width + clamped;
+        }
+        return clamped * width + line;
+    }
+})(Blur || (Blur = {}));
+var ColorFix;
+(function (ColorFix) {
+    const weightRed = 0.2126;
+    const weightGreen = 0.7152;
+    const weightBlue = 0.0722;
+    function defaultSigma(width, height, radius = 1) {
+        return Math.max(2, Math.round(Math.min(width, height) / 48 * radius));
+    }
+    ColorFix.defaultSigma = defaultSigma;
+    function needsFix(options) {
+        return options.color || options.contrast;
+    }
+    ColorFix.needsFix = needsFix;
+    function apply(target, source, options) {
+        const result = { width: target.width, height: target.height, pixels: new Uint8Array(target.pixels.length) };
+        if (needsFix(options) == false) {
+            result.pixels.set(target.pixels);
+            return result;
+        }
+        const sigma = options.sigma ?? defaultSigma(target.width, target.height, options.radius);
+        const step = Math.max(1, Math.floor(sigma / 8));
+        const smallWidth = Math.ceil(target.width / step);
+        const smallHeight = Math.ceil(target.height / step);
+        const smallCount = smallWidth * smallHeight;
+        const smallTarget = resample(target, smallWidth, smallHeight);
+        const smallSource = resample(source, smallWidth, smallHeight);
+        const lowTarget = [];
+        const lowSource = [];
+        for (let channel = 0; channel < 3; ++channel) {
+            lowTarget.push(Blur.gaussian(readChannel(smallTarget, channel, smallCount), smallWidth, smallHeight, sigma / step));
+            lowSource.push(Blur.gaussian(readChannel(smallSource, channel, smallCount), smallWidth, smallHeight, sigma / step));
+        }
+        const shift = [new Float32Array(smallCount), new Float32Array(smallCount), new Float32Array(smallCount)];
+        if (options.color && options.contrast) {
+            for (let channel = 0; channel < 3; ++channel) {
+                for (let i = 0; i < smallCount; ++i) {
+                    shift[channel][i] = lowSource[channel][i] - lowTarget[channel][i];
+                }
+            }
+        }
+        else if (options.color) {
+            for (let i = 0; i < smallCount; ++i) {
+                const sourceLuma = luminance(lowSource, i);
+                const targetLuma = luminance(lowTarget, i);
+                shift[0][i] = (lowSource[0][i] - sourceLuma) - (lowTarget[0][i] - targetLuma);
+                shift[1][i] = (lowSource[1][i] - sourceLuma) - (lowTarget[1][i] - targetLuma);
+                shift[2][i] = (lowSource[2][i] - sourceLuma) - (lowTarget[2][i] - targetLuma);
+            }
+        }
+        else {
+            for (let i = 0; i < smallCount; ++i) {
+                const offset = luminance(lowSource, i) - luminance(lowTarget, i);
+                shift[0][i] = offset;
+                shift[1][i] = offset;
+                shift[2][i] = offset;
+            }
+        }
+        for (let y = 0; y < target.height; ++y) {
+            for (let x = 0; x < target.width; ++x) {
+                const position = (y * target.width + x) * 4;
+                for (let channel = 0; channel < 3; ++channel) {
+                    const value = target.pixels[position + channel] / 255 + sampleShift(shift[channel], smallWidth, smallHeight, target.width, target.height, x, y);
+                    result.pixels[position + channel] = toByte(value);
+                }
+                result.pixels[position + 3] = target.pixels[position + 3];
+            }
+        }
+        return result;
+    }
+    ColorFix.apply = apply;
+    function luminance(low, i) {
+        return weightRed * low[0][i] + weightGreen * low[1][i] + weightBlue * low[2][i];
+    }
+    function sampleShift(plane, width, height, targetWidth, targetHeight, x, y) {
+        const sourceX = samplePosition(x, targetWidth, width);
+        const sourceY = samplePosition(y, targetHeight, height);
+        const left = Math.floor(sourceX);
+        const top = Math.floor(sourceY);
+        const right = Math.min(left + 1, width - 1);
+        const bottom = Math.min(top + 1, height - 1);
+        const weightX = sourceX - left;
+        const weightY = sourceY - top;
+        const upper = plane[top * width + left] + (plane[top * width + right] - plane[top * width + left]) * weightX;
+        const lower = plane[bottom * width + left] + (plane[bottom * width + right] - plane[bottom * width + left]) * weightX;
+        return upper + (lower - upper) * weightY;
+    }
+    function readChannel(image, channel, count) {
+        const result = new Float32Array(count);
+        for (let i = 0; i < count; ++i) {
+            result[i] = image.pixels[i * 4 + channel] / 255;
+        }
+        return result;
+    }
+    function toByte(value) {
+        if (value <= 0) {
+            return 0;
+        }
+        if (value >= 1) {
+            return 255;
+        }
+        return Math.round(value * 255);
+    }
+    function resample(image, width, height) {
+        if (image.width == width && image.height == height) {
+            return image;
+        }
+        const result = { width, height, pixels: new Uint8Array(width * height * 4) };
+        for (let y = 0; y < height; ++y) {
+            const sourceY = samplePosition(y, height, image.height);
+            const top = Math.floor(sourceY);
+            const bottom = Math.min(top + 1, image.height - 1);
+            const weightY = sourceY - top;
+            for (let x = 0; x < width; ++x) {
+                const sourceX = samplePosition(x, width, image.width);
+                const left = Math.floor(sourceX);
+                const right = Math.min(left + 1, image.width - 1);
+                const weightX = sourceX - left;
+                const position = (y * width + x) * 4;
+                for (let channel = 0; channel < 4; ++channel) {
+                    const a = image.pixels[(top * image.width + left) * 4 + channel];
+                    const b = image.pixels[(top * image.width + right) * 4 + channel];
+                    const c = image.pixels[(bottom * image.width + left) * 4 + channel];
+                    const d = image.pixels[(bottom * image.width + right) * 4 + channel];
+                    const upper = a + (b - a) * weightX;
+                    const lower = c + (d - c) * weightX;
+                    result.pixels[position + channel] = Math.round(upper + (lower - upper) * weightY);
+                }
+            }
+        }
+        return result;
+    }
+    function samplePosition(position, size, sourceSize) {
+        const result = ((position + 0.5) * sourceSize) / size - 0.5;
+        if (result < 0) {
+            return 0;
+        }
+        if (result > sourceSize - 1) {
+            return sourceSize - 1;
+        }
+        return result;
+    }
+})(ColorFix || (ColorFix = {}));
 var DTHTTPAdapter;
 (function (DTHTTPAdapter) {
     const generationEndpoint = "/sdapi/v1/txt2img";
@@ -1421,7 +1869,15 @@ var DTHTTPAdapter;
             shift: params.shift,
             stochastic_sampling_gamma: params.sss,
             strength: params.strength,
-            hires_fix_strength: params.hiResStrength
+            hires_fix_strength: params.hiResStrength,
+            tiled_decoding: params.tiled,
+            decoding_tile_width: params.tileSize,
+            decoding_tile_height: params.tileSize,
+            decoding_tile_overlap: params.tileOverlap,
+            tiled_diffusion: params.tiled,
+            diffusion_tile_width: params.tileSize,
+            diffusion_tile_height: params.tileSize,
+            diffusion_tile_overlap: params.tileOverlap
         };
         if (params.hiRes) {
             result.hires_fix = true;
@@ -1470,6 +1926,9 @@ var DTHTTPAdapter;
             sss: data.stochastic_sampling_gamma,
             strength: data.strength,
             hiResStrength: data.hires_fix_strength,
+            tiled: data.tiled_diffusion ?? false,
+            tileSize: data.diffusion_tile_width,
+            tileOverlap: data.diffusion_tile_overlap,
             customSizeEmbed: data.original_width != null
         };
         if (data.hires_fix) {
@@ -1512,10 +1971,10 @@ var DTHTTPAdapter;
         if (data.inputImage) {
             config.init_images = [readInputImage(data)];
             const response = await forward(data.APIHost, img2imgEndpoint, "POST", JSON.stringify(config), signal);
-            return response.images[0];
+            return response.images ?? [];
         }
         const response = await forward(data.APIHost, generationEndpoint, "POST", JSON.stringify(config), signal);
-        return response.images[0];
+        return response.images ?? [];
     }
     DTHTTPAdapter.generate = generate;
     function readInputImage(data) {
@@ -1632,7 +2091,15 @@ var DTCLIAdapter;
             shift: params.shift,
             stochasticSamplingGamma: params.sss,
             strength: params.strength,
-            hiresFixStrength: params.hiResStrength
+            hiresFixStrength: params.hiResStrength,
+            tiledDecoding: params.tiled,
+            decodingTileWidth: params.tileSize,
+            decodingTileHeight: params.tileSize,
+            decodingTileOverlap: params.tileOverlap,
+            tiledDiffusion: params.tiled,
+            diffusionTileWidth: params.tileSize,
+            diffusionTileHeight: params.tileSize,
+            diffusionTileOverlap: params.tileOverlap
         };
         if (params.hiRes) {
             result.hiresFix = true;
@@ -1682,6 +2149,9 @@ var DTCLIAdapter;
             sss: data.stochasticSamplingGamma,
             strength: data.strength,
             hiResStrength: data.hiresFixStrength,
+            tiled: data.tiledDiffusion ?? false,
+            tileSize: data.diffusionTileWidth,
+            tileOverlap: data.diffusionTileOverlap,
             customSizeEmbed: data.originalImageWidth != null
         };
         if (data.hiresFix) {
@@ -1763,6 +2233,15 @@ var DTCLIAdapter;
     }
     DTCLIAdapter.generate = generate;
     function spawn(tool, args, outputPath, signal, onProgress) {
+        const directory = NodeUtil.path.dirname(outputPath);
+        const before = new Set();
+        try {
+            for (const name of NodeUtil.readDirSync(directory)) {
+                before.add(name);
+            }
+        }
+        catch {
+        }
         const child = NodeUtil.process.spawn(tool, args);
         return new Promise((resolve, reject) => {
             let stderr = "";
@@ -1807,12 +2286,23 @@ var DTCLIAdapter;
                     reject(new Error(`draw-things-cli failed: ${stderr}`));
                 }
                 else {
+                    const paths = collectOutputPaths(outputPath, before);
+                    if (paths.length == 0) {
+                        reject(new Error(`Output file not found: ${outputPath}`));
+                        return;
+                    }
                     try {
-                        if (NodeUtil.fs.existsSync(outputPath) == false) {
-                            reject(new Error(`Output file not found: ${outputPath}`));
-                            return;
+                        const images = paths.map(path => NodeUtil.readFileSync(path).toString("base64"));
+                        for (const path of paths) {
+                            if (path != outputPath) {
+                                try {
+                                    NodeUtil.removeSync(path);
+                                }
+                                catch {
+                                }
+                            }
                         }
-                        resolve(NodeUtil.readFileSync(outputPath).toString("base64"));
+                        resolve(images);
                     }
                     catch (error) {
                         reject(new Error(`Failed to read output image: ${error}`));
@@ -1827,6 +2317,43 @@ var DTCLIAdapter;
                 reject(error);
             });
         });
+    }
+    function collectOutputPaths(outputPath, before) {
+        const directory = NodeUtil.path.dirname(outputPath);
+        const base = NodeUtil.path.basename(outputPath);
+        let names = [];
+        try {
+            names = NodeUtil.readDirSync(directory);
+        }
+        catch {
+            names = [];
+        }
+        const result = [];
+        let baseFound = false;
+        for (const name of names) {
+            if (before.has(name)) {
+                continue;
+            }
+            if (name == base) {
+                baseFound = true;
+                continue;
+            }
+            if (name.endsWith(".input.png")) {
+                continue;
+            }
+            if (/\.(png|jpe?g|webp)$/i.test(name) == false) {
+                continue;
+            }
+            result.push(name);
+        }
+        result.sort();
+        if (baseFound) {
+            result.unshift(base);
+        }
+        else if (result.length == 0 && NodeUtil.fs.existsSync(outputPath)) {
+            result.push(base);
+        }
+        return result.map(name => NodeUtil.getPath(directory, name));
     }
     function parseProgress(text) {
         let percentage = null;
@@ -1882,6 +2409,124 @@ var DTCLIAdapter;
         };
     }
 })(DTCLIAdapter || (DTCLIAdapter = {}));
+var StabilityAdapter;
+(function (StabilityAdapter) {
+    const defaultAPIHost = "https://api.stability.ai";
+    const generationEndpoint = "/v2beta/stable-image/generate/core";
+    const aspectRatios = [
+        { name: "21:9", width: 1792, height: 768 },
+        { name: "16:9", width: 1536, height: 864 },
+        { name: "3:2", width: 1536, height: 1024 },
+        { name: "5:4", width: 1280, height: 1024 },
+        { name: "1:1", width: 1216, height: 1216 },
+        { name: "4:5", width: 1024, height: 1280 },
+        { name: "2:3", width: 1024, height: 1536 },
+        { name: "9:16", width: 864, height: 1536 },
+        { name: "9:21", width: 768, height: 1792 }
+    ];
+    function convertTo(params) {
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            prompt: params.positivePrompt,
+            negative_prompt: params.negativePrompt,
+            aspect_ratio: getAspectRatio(params.width, params.height),
+            seed: params.seed,
+            style_preset: params.stylePreset,
+            output_format: "png"
+        };
+    }
+    StabilityAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: data.prompt ?? "",
+            negativePrompt: data.negative_prompt ?? "",
+            seed: data.seed,
+            stylePreset: data.style_preset
+        };
+        if (data.aspect_ratio) {
+            const aspectRatio = findAspectRatio(data.aspect_ratio);
+            result.width = aspectRatio.width;
+            result.height = aspectRatio.height;
+        }
+        return result;
+    }
+    StabilityAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    StabilityAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("Stability API key is missing");
+        }
+        const form = new FormData();
+        form.append("prompt", data.prompt ?? "");
+        form.append("aspect_ratio", data.aspect_ratio ?? "1:1");
+        form.append("output_format", data.output_format ?? "png");
+        if (data.negative_prompt) {
+            form.append("negative_prompt", data.negative_prompt);
+        }
+        if (data.seed != null) {
+            form.append("seed", String(data.seed));
+        }
+        if (data.style_preset) {
+            form.append("style_preset", data.style_preset);
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const response = await fetch(`${host}${generationEndpoint}`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${data.APIKey}`,
+                Accept: "image/*"
+            },
+            body: form,
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`Stability API error ${response.status}:`, errorText);
+            throw new Error(`Stability API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const buffer = Buffer.from(await response.arrayBuffer());
+        await NodeUtil.writeFilePromise(outputPath, buffer);
+        return [buffer.toString("base64")];
+    }
+    StabilityAdapter.generate = generate;
+    function getAspectRatio(width, height) {
+        if (width && height) {
+            const ratio = width / height;
+            let closest = aspectRatios[4];
+            let closestGap = Math.abs(ratio - closest.width / closest.height);
+            for (const aspectRatio of aspectRatios) {
+                const gap = Math.abs(ratio - aspectRatio.width / aspectRatio.height);
+                if (gap < closestGap) {
+                    closest = aspectRatio;
+                    closestGap = gap;
+                }
+            }
+            return closest.name;
+        }
+        return "1:1";
+    }
+    function findAspectRatio(name) {
+        for (const aspectRatio of aspectRatios) {
+            if (aspectRatio.name == name) {
+                return aspectRatio;
+            }
+        }
+        return aspectRatios[4];
+    }
+})(StabilityAdapter || (StabilityAdapter = {}));
 var ImageGenService;
 (function (ImageGenService) {
     const adapters = {
@@ -1889,7 +2534,9 @@ var ImageGenService;
         "dtcli": DTCLIAdapter,
         "cli": DTCLIAdapter,
         "dthttp": DTHTTPAdapter,
-        "http": DTHTTPAdapter
+        "http": DTHTTPAdapter,
+        "stability": StabilityAdapter,
+        "stableimage": StabilityAdapter
     };
     ImageGenService.defaults = {
         APIType: "default",
@@ -1918,6 +2565,9 @@ var ImageGenService;
         hiResWidth: 1152,
         hiResHeight: 768,
         hiResStrength: 0.5,
+        tiled: false,
+        tileSize: 768,
+        tileOverlap: 256,
         customSizeEmbed: false,
         originalWidth: 768,
         originalHeight: 512,
@@ -1936,6 +2586,8 @@ var ImageGenService;
         result.targetHeight = params.targetHeight ?? result.height;
         result.negativeWidth = params.negativeWidth ?? result.width;
         result.negativeHeight = params.negativeHeight ?? result.height;
+        result.tileSize = params.tileSize ?? ImageGenService.defaults.tileSize;
+        result.tileOverlap = params.tileOverlap ?? ImageGenService.defaults.tileOverlap;
         if (result.hiRes) {
             const width = Math.min(result.width, result.hiResWidth);
             const height = Math.min(result.height, result.hiResHeight);
@@ -2196,7 +2848,7 @@ class BasePreprocessor {
                 }
             }
             else if (current) {
-                console.log("hadling:\n" + current);
+                console.log("handling:\n" + current);
                 this.handler(current);
                 ++this.localIndex;
                 ++this.globalIndex;
@@ -2348,12 +3000,18 @@ const defaultGenParam = {
     shift: 1,
     SSS: 0.3,
     strength: 0.5,
+    fixColors: false,
+    fixContrast: false,
+    fixRadius: 1,
     width: 768,
     height: 512,
     hiRes: false,
     hiResWidth: 1152,
     hiResHeight: 768,
     hiResStrength: 0.5,
+    tiling: false,
+    tilingSize: 768,
+    tilingOverlap: 256,
     customSizeEmbed: false,
     originalWidth: 768,
     originalHeight: 512,
@@ -2425,6 +3083,16 @@ var ParamUtil;
             result.hires_fix_height = param.hiResHeight;
         }
         result.hires_fix_strength = param.hiResStrength;
+        const tileSize = Math.min(param.tilingSize, result.width, result.height);
+        const tileOverlap = Math.min(param.tilingOverlap, tileSize / 2);
+        result.tiled_decoding = param.tiling;
+        result.decoding_tile_width = tileSize;
+        result.decoding_tile_height = tileSize;
+        result.decoding_tile_overlap = tileOverlap;
+        result.tiled_diffusion = param.tiling;
+        result.diffusion_tile_width = tileSize;
+        result.diffusion_tile_height = tileSize;
+        result.diffusion_tile_overlap = tileOverlap;
         if (param.customSizeEmbed) {
             result.custom_size_embed = true;
             result.original_width = param.originalWidth;
@@ -2509,6 +3177,9 @@ var ParamUtil;
             result.hiResHeight = param.hires_fix_height;
         }
         result.hiResStrength = param.hires_fix_strength;
+        result.tiling = param.tiled_diffusion ?? false;
+        result.tilingSize = param.diffusion_tile_width ?? result.tilingSize;
+        result.tilingOverlap = param.diffusion_tile_overlap ?? result.tilingOverlap;
         result.customSizeEmbed = param.custom_size_embed ?? false;
         result.originalWidth = param.original_width;
         result.originalHeight = param.original_height;
@@ -2981,9 +3652,40 @@ const HISTORY_FILE = 'history.json';
 const QUEUE_FILE = 'queue.json';
 const IMAGE_SUFFIX = '.png';
 const IMAGE_DIGITS = 5;
-const DRAWTHINGS_MODELS_PATH = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
-const ESRGAN_PATH = 'realesrgan-ncnn-vulkan';
-const ESRGAN_MODELS_PATH = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/RealESRGAN");
+const THUMBNAIL_SUFFIX = '-small.jpg';
+const DRAWTHINGS_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
+const ESRGAN_TOOL = SettingsUtil.getLocation("/ThinkTank/Prisms/Tools/realesrgan-ncnn-vulkan");
+const ESRGAN_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/RealESRGAN");
+var ThumbnailUtil;
+(function (ThumbnailUtil) {
+    ThumbnailUtil.size = 768;
+    let command = null;
+    async function detectCommand() {
+        if (await NodeUtil.executeProcess("sips", "", "--help")) {
+            command = `sips -Z ${ThumbnailUtil.size} -s format jpeg {{input}} --out {{output}}`;
+        }
+        else if (await NodeUtil.executeProcess("ffmpeg", "", "-version")) {
+            command = `ffmpeg -y -i {{input}} -vf scale=${ThumbnailUtil.size}:${ThumbnailUtil.size}:force_original_aspect_ratio=decrease {{output}}`;
+        }
+        else if (await NodeUtil.executeProcess("magick", "", "-version")) {
+            command = `magick {{input}} -resize ${ThumbnailUtil.size}x${ThumbnailUtil.size} {{output}}`;
+        }
+    }
+    ThumbnailUtil.detectCommand = detectCommand;
+    async function convertImage(inputPath, outputPath) {
+        if (command == null) {
+            return;
+        }
+        const args = [];
+        for (const part of command.split(" ")) {
+            args.push(part
+                .replace("{{input}}", inputPath)
+                .replace("{{output}}", outputPath));
+        }
+        await NodeUtil.executeProcess(args[0], "", ...args.slice(1));
+    }
+    ThumbnailUtil.convertImage = convertImage;
+})(ThumbnailUtil || (ThumbnailUtil = {}));
 let serverPort = DEFAULT_SERVER_PORT;
 let targetPort = DEFAULT_TARGET_PORT;
 for (let i = 0; i < process.argv.length; i++) {
@@ -2999,7 +3701,8 @@ const webPath = `./web/prisms`;
 const defaultsFilePath = `${serverPath}/${DEFAULTS_FILE}`;
 const settingsFilePath = `${resultsPath}/${SETTINGS_FILE}`;
 const targetBaseURL = `http://127.0.0.1:${targetPort}`;
-function initialize() {
+async function initialize() {
+    await ThumbnailUtil.detectCommand();
     try {
         NodeUtil.makeDirSync(resultsPath, { recursive: true });
     }
@@ -3034,6 +3737,13 @@ function getImageFilePath(project, ID) {
 function formatImageFileName(ID) {
     return `${formatImageIndex(ID, IMAGE_DIGITS)}${IMAGE_SUFFIX}`;
 }
+function getThumbnailFileName(fileName) {
+    const dot = fileName.lastIndexOf('.');
+    if (dot < 0) {
+        return `${fileName}${THUMBNAIL_SUFFIX}`;
+    }
+    return `${fileName.substring(0, dot)}${THUMBNAIL_SUFFIX}`;
+}
 function getSourceFilePath(sourceImage) {
     return `${resultsPath}/${sourceImage}`;
 }
@@ -3049,6 +3759,13 @@ function moveImage(source, entry, target, targetID) {
         return false;
     }
     return renameImageFile(source, fileName, target, formatImageFileName(targetID));
+}
+function moveThumbnail(source, entry, target, targetID) {
+    const fileName = getImageFileName(entry);
+    if (fileName == null) {
+        return false;
+    }
+    return renameImageFile(source, getThumbnailFileName(fileName), target, getThumbnailFileName(formatImageFileName(targetID)));
 }
 function renameImageFile(fromProject, fromName, toProject, toName) {
     const sourcePath = `${getProjectPath(fromProject)}/${fromName}`;
@@ -3081,8 +3798,8 @@ async function listUpscalers() {
     return ImageSRService.listModels({
         APIType: "resrgan",
         APIHost: "",
-        APITool: ESRGAN_PATH,
-        modelsPath: ESRGAN_MODELS_PATH
+        APITool: ESRGAN_TOOL,
+        modelsPath: ESRGAN_MODELS
     });
 }
 function readHistory(path) {
@@ -3111,9 +3828,6 @@ function writeHistory(path, history) {
 function flattenJSON(value) {
     const lines = JSON.stringify(value, null, "\t").split("\n");
     return lines.map(line => line.trim()).join(" ");
-}
-function saveHistory(project, history) {
-    writeHistory(getHistoryFilePath(project), history);
 }
 function readQueue() {
     const path = getQueueFilePath();
@@ -3184,20 +3898,6 @@ function findGen(history, ID) {
     }
     return null;
 }
-async function appendGen(project, taskData) {
-    const path = getHistoryFilePath(project);
-    const lock = await FileUtil.lock(path);
-    try {
-        const history = readHistory(path);
-        const entry = { ID: getNextID(project, history), status: "pending", taskData };
-        history.push(entry);
-        writeHistory(path, history);
-        return entry;
-    }
-    finally {
-        lock.release();
-    }
-}
 async function updateGen(project, ID, patch) {
     const path = getHistoryFilePath(project);
     const lock = await FileUtil.lock(path);
@@ -3219,18 +3919,6 @@ async function removeGen(project, ID) {
     try {
         const history = readHistory(path);
         writeHistory(path, history.filter(item => item.ID != ID));
-    }
-    finally {
-        lock.release();
-    }
-}
-async function appendJob(job) {
-    const path = getQueueFilePath();
-    const lock = await FileUtil.lock(path);
-    try {
-        const queue = readQueue();
-        queue.push(job);
-        FileUtil.writeJSONSync(path, queue);
     }
     finally {
         lock.release();
@@ -3276,6 +3964,31 @@ async function removeJobs(keep) {
         lock.release();
     }
 }
+async function removeJobIDs(project, IDs) {
+    const path = getQueueFilePath();
+    const lock = await FileUtil.lock(path);
+    try {
+        const queue = readQueue();
+        const result = [];
+        for (const job of queue) {
+            if (job.project != project) {
+                result.push(job);
+                continue;
+            }
+            const remaining = getJobIDs(job).filter(id => IDs.has(id) == false);
+            if (remaining.length == 0) {
+                continue;
+            }
+            job.IDs = remaining;
+            delete job.ID;
+            result.push(job);
+        }
+        FileUtil.writeJSONSync(path, result);
+    }
+    finally {
+        lock.release();
+    }
+}
 async function renameJobs(from, to) {
     const path = getQueueFilePath();
     const lock = await FileUtil.lock(path);
@@ -3298,23 +4011,37 @@ function saveImage(project, ID, base64Data) {
     NodeUtil.writeFileSync(path, buffer);
     return formatImageName(ID);
 }
-function removeImage(project, ID) {
+async function saveThumbnail(project, fileName) {
+    const sourcePath = `${getProjectPath(project)}/${fileName}`;
+    if (!NodeUtil.fs.existsSync(sourcePath)) {
+        return;
+    }
+    const thumbnailPath = `${getProjectPath(project)}/${getThumbnailFileName(fileName)}`;
     try {
-        NodeUtil.removeSync(getImageFilePath(project, ID));
+        await ThumbnailUtil.convertImage(sourcePath, thumbnailPath);
+    }
+    catch (error) {
+        console.warn(`unable to make the thumbnail of ${sourcePath}`, error);
+    }
+}
+function removeProjectFile(project, fileName) {
+    try {
+        NodeUtil.removeSync(`${getProjectPath(project)}/${fileName}`);
     }
     catch (e) {
     }
+}
+function removeImage(project, ID) {
+    removeProjectFile(project, formatImageFileName(ID));
+    removeProjectFile(project, getThumbnailFileName(formatImageFileName(ID)));
 }
 function removeEntryImage(project, entry) {
     const fileName = getImageFileName(entry);
     if (fileName == null) {
         return;
     }
-    try {
-        NodeUtil.removeSync(`${getProjectPath(project)}/${fileName}`);
-    }
-    catch (e) {
-    }
+    removeProjectFile(project, fileName);
+    removeProjectFile(project, getThumbnailFileName(fileName));
 }
 function writeImageMetadata(project, entry) {
     const fileName = getImageFileName(entry);
@@ -3428,23 +4155,30 @@ function splitGenerationBlocks(input) {
     }
     return result;
 }
-function unrollGeneration(result, engine, preprocessor, taskData, input, seed) {
-    const count = taskData.batchCount || 1;
+function advanceSeed(seed, count) {
     for (let i = 0; i < count; ++i) {
-        taskData.seed = seed;
-        taskData.batchCount = 1;
-        const tasks = [];
-        engine.init(taskData, submitted => tasks.push(submitted));
-        preprocessor.init(seed, block => engine.handleBlock(block));
-        for (const block of splitGenerationBlocks(input)) {
-            preprocessor.handleBlock(block);
-        }
-        for (const task of tasks) {
-            result.push(task);
-        }
         seed = XSRandom.next(seed);
     }
     return seed;
+}
+function unrollGeneration(result, engine, preprocessor, taskData, input, seed) {
+    const count = Math.max(1, Math.floor(taskData.batchCount || 1));
+    taskData.seed = seed;
+    taskData.batchCount = count;
+    const tasks = [];
+    engine.init(taskData, submitted => tasks.push(submitted));
+    preprocessor.init(seed, block => engine.handleBlock(block));
+    for (const block of splitGenerationBlocks(input)) {
+        preprocessor.handleBlock(block);
+    }
+    for (const task of tasks) {
+        if (task.sourceImage && NodeUtil.fs.existsSync(getSourceFilePath(task.sourceImage)) == false) {
+            console.warn(`source image not found, dropping: ${task.sourceImage}`);
+            delete task.sourceImage;
+        }
+        result.push(task);
+    }
+    return advanceSeed(seed, count);
 }
 function unrollGenerations(baseData, input, sources) {
     const result = [];
@@ -3471,7 +4205,34 @@ function toServerTask(task) {
     result.sourceImage = task.sourceImage;
     result.type = task.type;
     result.upscaleModel = task.upscaleModel;
+    result.fixColors = task.fixColors;
+    result.fixContrast = task.fixContrast;
+    result.fixRadius = task.fixRadius;
     return result;
+}
+async function enqueueTasks(project, tasks) {
+    const members = [];
+    const ranges = [];
+    for (const task of tasks) {
+        const count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
+        const start = members.length;
+        let seed = task.seed;
+        for (let i = 0; i < count; ++i) {
+            members.push({ ...task, batch_count: 1, seed });
+            seed = XSRandom.next(seed);
+        }
+        ranges.push({ start, count, taskData: { ...task, batch_count: count } });
+    }
+    const entries = await appendGens(project, members);
+    const jobs = [];
+    for (const range of ranges) {
+        const batch = entries.slice(range.start, range.start + range.count);
+        jobs.push({ project, IDs: batch.map(entry => entry.ID), taskData: range.taskData });
+    }
+    if (jobs.length) {
+        await appendJobs(jobs);
+    }
+    return entries;
 }
 let queueRunning = false;
 const activeAborts = new Map();
@@ -3479,103 +4240,231 @@ const activeProgress = new Map();
 function jobKey(project, ID) {
     return `${project}/${ID}`;
 }
+function getJobIDs(job) {
+    if (job.IDs && job.IDs.length) {
+        return job.IDs;
+    }
+    if (job.ID != null) {
+        return [job.ID];
+    }
+    return [];
+}
 function getGenerationSettings() {
-    const result = { mode: 'CLI', modsFolder: DRAWTHINGS_MODELS_PATH, tool: 'draw-things-cli' };
+    const result = { mode: 'CLI', modelsFolder: DRAWTHINGS_MODELS, tool: 'draw-things-cli', APIKey: '' };
     try {
         const content = NodeUtil.readFileSync(settingsFilePath, ENCODING);
         const settings = JSON.parse(content);
         result.mode = settings.generationMode || result.mode;
         result.tool = settings.drawThingsTool || result.tool;
+        result.APIKey = settings.stabilityAPIKey || result.APIKey;
     }
     catch (e) {
     }
     return result;
 }
+function resolveAPIType(mode) {
+    if (mode == 'HTTP') {
+        return 'dthttp';
+    }
+    if (mode == 'CLI') {
+        return 'dtcli';
+    }
+    return mode;
+}
+function getAPIHost(mode, targetBaseURL) {
+    if (mode == 'HTTP') {
+        return targetBaseURL;
+    }
+    return null;
+}
 async function upscaleImage(taskData, outputPath) {
     const params = {
         APIType: "resrgan",
         APIHost: "",
-        APITool: ESRGAN_PATH,
-        modelsPath: ESRGAN_MODELS_PATH,
+        APITool: ESRGAN_TOOL,
+        modelsPath: ESRGAN_MODELS,
         model: taskData.upscaleModel
     };
     return ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath);
 }
-async function generateImage(project, ID, taskData, signal, onProgress) {
-    const startTime = Date.now();
-    const settings = getGenerationSettings();
-    const outputPath = getImageFilePath(project, ID);
-    let imageBase64;
-    if (taskData.type === 'upscale') {
-        console.log('Upscaling...');
-        imageBase64 = await upscaleImage(taskData, outputPath);
+async function readPixelImage(path) {
+    const inflate = (data) => NodeUtil.zlib.inflateSync(data);
+    try {
+        return PNGCodec.decode(NodeUtil.readFileSync(path), inflate);
     }
-    else {
-        const params = {
-            ...DTHTTPAdapter.convertFrom(taskData),
-            APIType: settings.mode === 'HTTP' ? 'dthttp' : 'dtcli',
-            APIHost: targetBaseURL,
-            APITool: settings.tool,
-            modelsFolder: settings.modsFolder,
-            inputMode: taskData.sourceImage ? 'path' : 'raw',
-            inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null
-        };
-        console.log(settings.mode === 'HTTP' ? 'Generating via HTTP API...' : 'Generating via CLI...');
-        imageBase64 = await ImageGenService.generate(params, outputPath, signal, onProgress);
-        if (settings.mode === 'HTTP') {
-            saveImage(project, ID, imageBase64);
+    catch (error) {
+        const convertedPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `prisms-convert-${Math.floor(Math.random() * 1000000000)}.png`);
+        await NodeUtil.executeProcess("sips", "", "-s", "format", "png", path, "--out", convertedPath);
+        try {
+            if (NodeUtil.fs.existsSync(convertedPath) == false) {
+                throw error;
+            }
+            return PNGCodec.decode(NodeUtil.readFileSync(convertedPath), inflate);
+        }
+        finally {
+            try {
+                NodeUtil.removeSync(convertedPath);
+            }
+            catch (e) {
+            }
         }
     }
+}
+async function applyColorFix(reference, outputPath, options) {
+    const target = await readPixelImage(outputPath);
+    const source = await readPixelImage(getSourceFilePath(reference));
+    const fixed = ColorFix.apply(target, source, options);
+    NodeUtil.fs.writeFileSync(outputPath, PNGCodec.encode(fixed, data => NodeUtil.zlib.deflateSync(data)));
+}
+async function finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime) {
     if (!NodeUtil.fs.existsSync(outputPath)) {
         throw new Error(`Generated image not found at ${outputPath}`);
     }
+    const options = {
+        color: taskData.fixColors == true,
+        contrast: taskData.fixContrast == true,
+        radius: taskData.fixRadius ?? 1
+    };
+    const reference = taskData.type === 'correct' ? taskData.referenceImage : taskData.sourceImage;
+    if (reference && ColorFix.needsFix(options)) {
+        try {
+            await applyColorFix(reference, outputPath, options);
+        }
+        catch (error) {
+            if (taskData.type === 'correct') {
+                throw error;
+            }
+            console.warn(`unable to fix the colours of ${outputPath}:`, error);
+        }
+    }
+    await saveThumbnail(project, formatImageFileName(ID));
     const genTime = Date.now() - startTime;
-    const imageName = formatImageName(ID);
-    const extractedSeed = extractSeedFromImage(imageBase64);
-    const resultTaskData = { ...taskData };
+    const resultTaskData = { ...taskData, batch_count: 1 };
+    const extractedSeed = imageBase64 ? extractSeedFromImage(imageBase64) : null;
     if (extractedSeed !== null) {
         resultTaskData.seed = extractedSeed;
     }
-    return { imageName, taskData: resultTaskData, genTime };
+    return { ID, imageName: formatImageName(ID), taskData: resultTaskData, genTime };
+}
+async function generateSpecialImage(project, ID, taskData, signal, onProgress) {
+    const startTime = Date.now();
+    const outputPath = getImageFilePath(project, ID);
+    let imageBase64 = null;
+    if (taskData.type === 'correct') {
+        console.log('Correcting colours...');
+        NodeUtil.copySync(getSourceFilePath(taskData.sourceImage), outputPath);
+    }
+    else {
+        console.log('Upscaling...');
+        imageBase64 = await upscaleImage(taskData, outputPath);
+    }
+    return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
+}
+async function generateBatchImages(project, IDs, taskData, signal, onProgress) {
+    const startTime = Date.now();
+    const settings = getGenerationSettings();
+    const outputPaths = IDs.map(ID => getImageFilePath(project, ID));
+    const params = {
+        ...DTHTTPAdapter.convertFrom(taskData),
+        APIType: resolveAPIType(settings.mode),
+        APIHost: getAPIHost(settings.mode, targetBaseURL),
+        APIKey: settings.APIKey,
+        APITool: settings.tool,
+        modelsFolder: settings.modelsFolder,
+        inputMode: taskData.sourceImage ? 'path' : 'raw',
+        inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
+        batchCount: IDs.length
+    };
+    console.log(`Generating via ${params.APIType}...`);
+    const images = await ImageGenService.generate(params, outputPaths[0], signal, onProgress) ?? [];
+    const result = [];
+    for (let i = 0; i < images.length && i < IDs.length; ++i) {
+        const outputPath = outputPaths[i];
+        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[i], "base64"));
+        result.push(await finalizeImage(project, IDs[i], outputPath, images[i], taskData, startTime));
+    }
+    return result;
+}
+async function generateImages(project, IDs, taskData, signal, onProgress) {
+    if (taskData.type === 'correct' || taskData.type === 'upscale') {
+        const result = [];
+        for (const ID of IDs) {
+            result.push(await generateSpecialImage(project, ID, taskData, signal, onProgress));
+        }
+        return result;
+    }
+    return await generateBatchImages(project, IDs, taskData, signal, onProgress);
 }
 async function executeJob(job) {
-    console.log(`Starting job ${job.ID} for project ${job.project}`);
+    const IDs = getJobIDs(job);
+    const label = IDs.join(",");
+    console.log(`Starting job ${label} for project ${job.project}`);
     const controller = new AbortController();
-    const key = jobKey(job.project, job.ID);
-    activeAborts.set(key, () => controller.abort());
-    activeProgress.set(key, 0);
-    await updateGen(job.project, job.ID, { status: 'ongoing', startedDate: Date.now() });
+    for (const ID of IDs) {
+        const key = jobKey(job.project, ID);
+        activeAborts.set(key, () => controller.abort());
+        activeProgress.set(key, 0);
+    }
+    for (const ID of IDs) {
+        await updateGen(job.project, ID, { status: 'ongoing', startedDate: Date.now() });
+    }
     try {
-        const patch = await generateImage(job.project, job.ID, job.taskData, controller.signal, percentage => activeProgress.set(key, percentage));
+        const patches = await generateImages(job.project, IDs, job.taskData, controller.signal, percentage => {
+            for (const ID of IDs) {
+                activeProgress.set(jobKey(job.project, ID), percentage);
+            }
+        });
         if (controller.signal.aborted) {
-            removeImage(job.project, job.ID);
+            for (const ID of IDs) {
+                removeImage(job.project, ID);
+                await removeGen(job.project, ID);
+            }
             return;
         }
-        GenMetadata.normalize(patch.taskData);
-        const entry = {
-            ID: job.ID,
-            status: 'done',
-            imageName: patch.imageName,
-            taskData: patch.taskData,
-            genTime: patch.genTime
-        };
-        await updateGen(job.project, job.ID, entry);
-        writeImageMetadata(job.project, entry);
-        console.log(`Finished job ${job.ID} for project ${job.project}`);
+        const done = new Set();
+        for (const patch of patches) {
+            GenMetadata.normalize(patch.taskData);
+            const entry = {
+                ID: patch.ID,
+                status: 'done',
+                imageName: patch.imageName,
+                taskData: patch.taskData,
+                genTime: patch.genTime
+            };
+            await updateGen(job.project, patch.ID, entry);
+            writeImageMetadata(job.project, entry);
+            done.add(patch.ID);
+        }
+        for (const ID of IDs) {
+            if (done.has(ID) == false) {
+                await updateGen(job.project, ID, { status: 'error' });
+            }
+        }
+        console.log(`Finished job ${label} for project ${job.project}`);
     }
     catch (error) {
         if (controller.signal.aborted) {
-            removeImage(job.project, job.ID);
-            console.log(`Aborted job ${job.ID} for project ${job.project}`);
+            for (const ID of IDs) {
+                removeImage(job.project, ID);
+                await removeGen(job.project, ID);
+            }
+            console.log(`Aborted job ${label} for project ${job.project}`);
             return;
         }
-        console.error(`Job ${job.ID} for project ${job.project} failed:`, error);
-        removeImage(job.project, job.ID);
-        await updateGen(job.project, job.ID, { status: 'error' });
+        console.error(`Job ${label} for project ${job.project} failed:`, error);
+        for (const ID of IDs) {
+            removeImage(job.project, ID);
+        }
+        for (const ID of IDs) {
+            await updateGen(job.project, ID, { status: 'error' });
+        }
     }
     finally {
-        activeAborts.delete(key);
-        activeProgress.delete(key);
+        for (const ID of IDs) {
+            const key = jobKey(job.project, ID);
+            activeAborts.delete(key);
+            activeProgress.delete(key);
+        }
     }
 }
 async function executeQueue() {
@@ -3608,6 +4497,44 @@ async function executeQueue() {
         throw error;
     }
 }
+async function resumeInterruptedJobs() {
+    const jobs = [];
+    const projects = [];
+    findProjects(resultsPath, "", projects);
+    for (const project of projects) {
+        const path = getHistoryFilePath(project);
+        const lock = await FileUtil.lock(path);
+        try {
+            const history = readHistory(path);
+            let changed = false;
+            for (const entry of history) {
+                if (entry.status == 'ongoing') {
+                    entry.status = 'pending';
+                    delete entry.startedDate;
+                    entry.taskData = { ...entry.taskData, batch_count: 1 };
+                    jobs.push({ project, IDs: [entry.ID], taskData: entry.taskData });
+                    changed = true;
+                }
+            }
+            if (changed) {
+                writeHistory(path, history);
+            }
+        }
+        finally {
+            lock.release();
+        }
+    }
+    const queued = new Set(readQueue().map(job => jobKey(job.project, job.ID)));
+    const missing = jobs.filter(job => queued.has(jobKey(job.project, job.ID)) == false);
+    if (missing.length) {
+        await appendJobs(missing);
+    }
+}
+async function start() {
+    await initialize();
+    await resumeInterruptedJobs();
+    executeQueue().catch(error => console.error('Queue execution failed:', error));
+}
 async function handleGenerate(requestData, response) {
     if (typeof requestData === 'string') {
         try {
@@ -3623,10 +4550,9 @@ async function handleGenerate(requestData, response) {
     const project = getProject(requestData);
     const cleanRequestData = { ...requestData };
     delete cleanRequestData.project;
-    const entry = await appendGen(project, cleanRequestData);
-    await appendJob({ project, ID: entry.ID, taskData: cleanRequestData });
+    const entries = await enqueueTasks(project, [cleanRequestData]);
     executeQueue().catch(error => console.error('Queue execution failed:', error));
-    return entry;
+    return entries[0];
 }
 async function handleBatchedGenerate(requestData) {
     const project = getProject(requestData);
@@ -3635,8 +4561,7 @@ async function handleBatchedGenerate(requestData) {
     delete baseData.combinedPrompt;
     const sources = requestData.sources || [];
     const unrolled = unrollGenerations(baseData, input, sources);
-    const entries = await appendGens(project, unrolled.tasks.map(toServerTask));
-    await appendJobs(entries.map(entry => ({ project, ID: entry.ID, taskData: entry.taskData })));
+    const entries = await enqueueTasks(project, unrolled.tasks.map(toServerTask));
     executeQueue().catch(error => console.error('Queue execution failed:', error));
     return { entries, seed: unrolled.seed };
 }
@@ -3701,6 +4626,7 @@ async function handleCreateProject(requestData, response) {
                 if (IDs.includes(entry.ID)) {
                     const newID = getNextID(name, targetHistory);
                     if (moveImage(source, entry, name, newID)) {
+                        moveThumbnail(source, entry, name, newID);
                         ++movedCount;
                         targetHistory.push({
                             ...entry,
@@ -3744,6 +4670,7 @@ async function handleReindexProject(requestData, response) {
             }
             const temp = `${name}.reindex`;
             if (renameImageFile(project, name, project, temp)) {
+                renameImageFile(project, getThumbnailFileName(name), project, getThumbnailFileName(temp));
                 images.set(entry, { name, temp });
             }
             else if (!NodeUtil.fs.existsSync(`${getProjectPath(project)}/${name}`)) {
@@ -3759,16 +4686,22 @@ async function handleReindexProject(requestData, response) {
                 continue;
             }
             if (renameImageFile(project, image.temp, project, formatImageFileName(index))) {
+                renameImageFile(project, getThumbnailFileName(image.temp), project, getThumbnailFileName(formatImageFileName(index)));
                 entry.ID = index;
                 entry.imageName = formatImageName(index);
             }
             else {
                 renameImageFile(project, image.temp, project, image.name);
+                renameImageFile(project, getThumbnailFileName(image.temp), project, getThumbnailFileName(image.name));
             }
         }
         for (const entry of history) {
             GenMetadata.normalize(entry.taskData);
             writeImageMetadata(project, entry);
+            const fileName = getImageFileName(entry);
+            if (fileName != null) {
+                await saveThumbnail(project, fileName);
+            }
         }
         writeHistory(path, history);
     }
@@ -3842,6 +4775,7 @@ async function handleImportImages(requestData, response) {
             const width = image.width || metadata.width || 512;
             const height = image.height || metadata.height || 512;
             saveImage(project, ID, base64);
+            await saveThumbnail(project, formatImageFileName(ID));
             const taskData = {
                 prompt: metadata.positivePrompt || '',
                 negative_prompt: metadata.negativePrompt || '',
@@ -3910,15 +4844,22 @@ async function handleMoveGenPrev(requestData, response) {
     if (typeof ID !== 'number') {
         throw new Error('ID is required');
     }
-    const history = loadHistory(project);
-    for (let i = 1; i < history.length; i++) {
-        if (history[i].ID === ID) {
-            const temp = history[i];
-            history[i] = history[i - 1];
-            history[i - 1] = temp;
-            saveHistory(project, history);
-            break;
+    const path = getHistoryFilePath(project);
+    const lock = await FileUtil.lock(path);
+    try {
+        const history = readHistory(path);
+        for (let i = 1; i < history.length; i++) {
+            if (history[i].ID === ID) {
+                const temp = history[i];
+                history[i] = history[i - 1];
+                history[i - 1] = temp;
+                writeHistory(path, history);
+                break;
+            }
         }
+    }
+    finally {
+        lock.release();
     }
     return { success: true };
 }
@@ -3928,15 +4869,22 @@ async function handleMoveGenNext(requestData, response) {
     if (typeof ID !== 'number') {
         throw new Error('ID is required');
     }
-    const history = loadHistory(project);
-    for (let i = 0; i < history.length - 1; i++) {
-        if (history[i].ID === ID) {
-            const temp = history[i];
-            history[i] = history[i + 1];
-            history[i + 1] = temp;
-            saveHistory(project, history);
-            break;
+    const path = getHistoryFilePath(project);
+    const lock = await FileUtil.lock(path);
+    try {
+        const history = readHistory(path);
+        for (let i = 0; i < history.length - 1; i++) {
+            if (history[i].ID === ID) {
+                const temp = history[i];
+                history[i] = history[i + 1];
+                history[i + 1] = temp;
+                writeHistory(path, history);
+                break;
+            }
         }
+    }
+    finally {
+        lock.release();
     }
     return { success: true };
 }
@@ -4007,7 +4955,7 @@ async function handleRemoveGen(requestData, response) {
         removeEntryImage(project, entry);
     }
     await removeGen(project, ID);
-    await removeJobs(job => job.project != project || job.ID != ID);
+    await removeJobIDs(project, new Set([ID]));
     return { success: true };
 }
 async function handleRemoveGens(requestData, response) {
@@ -4034,7 +4982,7 @@ async function handleRemoveGens(requestData, response) {
     finally {
         lock.release();
     }
-    await removeJobs(job => job.project != project || selected.has(job.ID) == false);
+    await removeJobIDs(project, selected);
     return { success: true };
 }
 async function handleClearHistory(requestData, response) {
@@ -4074,6 +5022,6 @@ async function handlePresets(requestData, response) {
         lock.release();
     }
 }
-initialize();
-executeQueue().catch(error => console.error('Queue execution failed:', error));
-startServer(serverPort, { route: "/api/generate", handler: handleGenerate }, { route: "/api/get-history", handler: handleGetHistory }, { route: "/api/get-task-states", handler: handleGetTaskStates }, { route: "/api/get-projects", handler: handleGetProjects }, { route: "/api/create-project", handler: handleCreateProject }, { route: "/api/reindex-project", handler: handleReindexProject }, { route: "/api/rename-project", handler: handleRenameProject }, { route: "/api/assign-params", handler: handleAssignParams }, { route: "/api/upscalers", handler: handleUpscalers }, { route: "/api/import", handler: handleImportImages }, { route: "/api/move-gen-prev", handler: handleMoveGenPrev }, { route: "/api/move-gen-next", handler: handleMoveGenNext }, { route: "/api/move-gens", handler: handleMoveGens }, { route: "/api/remove-gen", handler: handleRemoveGen }, { route: "/api/remove-gens", handler: handleRemoveGens }, { route: "/api/clear-history", handler: handleClearHistory }, { route: "/api/settings", handler: handleSettings }, { route: "/api/presets", handler: handlePresets }, { route: "/ui/results", dir: resultsPath + "/" }, { route: "/ui/", dir: `./web/prisms-ui/` });
+start()
+    .then(() => startServer(serverPort, { route: "/api/generate", handler: handleGenerate }, { route: "/api/get-history", handler: handleGetHistory }, { route: "/api/get-task-states", handler: handleGetTaskStates }, { route: "/api/get-projects", handler: handleGetProjects }, { route: "/api/create-project", handler: handleCreateProject }, { route: "/api/reindex-project", handler: handleReindexProject }, { route: "/api/rename-project", handler: handleRenameProject }, { route: "/api/assign-params", handler: handleAssignParams }, { route: "/api/upscalers", handler: handleUpscalers }, { route: "/api/import", handler: handleImportImages }, { route: "/api/move-gen-prev", handler: handleMoveGenPrev }, { route: "/api/move-gen-next", handler: handleMoveGenNext }, { route: "/api/move-gens", handler: handleMoveGens }, { route: "/api/remove-gen", handler: handleRemoveGen }, { route: "/api/remove-gens", handler: handleRemoveGens }, { route: "/api/clear-history", handler: handleClearHistory }, { route: "/api/settings", handler: handleSettings }, { route: "/api/presets", handler: handlePresets }, { route: "/ui/results", dir: resultsPath + "/" }, { route: "/ui/", dir: `./web/prisms-ui/` }))
+    .catch(error => console.error('Startup failed:', error));

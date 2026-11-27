@@ -228,7 +228,7 @@ Returns:
 }
 ```
 
-`GenerateUtil.generateMessage()` must call `WorkshopUtil.getPromptParts(params)` and append the parts to the system prompt. Today the prompt providers exist but are never consumed.
+`GenerateUtil.generateMessage()` would call `WorkshopUtil.getPromptParts(params)` and append the parts to the system prompt. Today the parts are read through `WorkshopUtil.getPromptVariables`, so an Ark prompt that contains `{{ACTIONS}}` receives them; the knowledge parts below are not implemented.
 
 Order the parts explicitly:
 

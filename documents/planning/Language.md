@@ -11,6 +11,8 @@ One language serves four surfaces:
 
 The syntax is shared. The dialect is configured per task. A surface only enables the forms it needs.
 
+Current state: Agora expands `{{...}}` in `GenerateUtil`, Prisms runs `BasePreprocessor` and `SDCommandEngine`, and TextForge runs `ScriptParser` and `ExecutionCore`. The unified engine below is the target.
+
 ## Expressions
 
 An expression is a balanced `{...}` region.

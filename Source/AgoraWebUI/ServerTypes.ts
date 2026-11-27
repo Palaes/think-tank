@@ -60,7 +60,7 @@ interface AgoraSettings {
 interface SettingsProcess {
 	userName?: string;
 	arkName?: string;
-	urgPrompt?: string;
+	urgency?: string;
 	useClock?: boolean;
 	useArchive?: boolean;
 	minContextCount?: number;
@@ -115,7 +115,7 @@ interface SettingsImage {
 interface SettingsDocument {
 	enabled?: boolean;
 	prompt?: string;
-	uploadMode?: "raw" | "save" | "describe";
+	upload?: "raw" | "save" | "describe";
 	rawCount?: number;
 	rawLines?: number;
 	rawLength?: number;

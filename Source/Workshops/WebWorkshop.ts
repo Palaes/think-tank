@@ -11,7 +11,7 @@ interface WebSettings {
 	APIKey: string;
 }
 
-// TODO: The maxLenght and maxCount values should be coming from the settings too.
+// TODO: The maxLength and maxCount values should be coming from the settings too.
 namespace WebWorkshop {
 	export const rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Web");
 	export const settingsPath = NodeUtil.getPath(rootPath, "settings.json");

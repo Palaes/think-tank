@@ -89,9 +89,9 @@ namespace GenerateUtil {
 		}
 		const head = entries[0];
 		if (head.role == "system") {
-			return [{ role: "system", content: `${head.content}\n\n${systemPrompt}` }, ...entries.slice(1) ]
+			return [{ role: "system", content: `${head.content}\n\n${systemPrompt}` }, ...entries.slice(1) ];
 		}
-		return [{ role: "system", content: systemPrompt }, ...entries ]
+		return [{ role: "system", content: systemPrompt }, ...entries ];
 	}
 
 	export function createFieldsPart(fields: Dict<DescriptionField>): string {

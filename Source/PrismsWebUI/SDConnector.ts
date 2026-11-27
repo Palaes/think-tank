@@ -97,7 +97,7 @@ namespace SDConnector {
 
 	export async function generate(taskData: GenParam) {
 		const converted = ParamUtil.toDTHGen(taskData);
-		const result = await getResponse("/api/generate", "POST", { ...converted, project, sourceImage: taskData.sourceImage, type: taskData.type, upscaleModel: taskData.upscaleModel });
+		const result = await getResponse("/api/generate", "POST", { ...converted, project, sourceImage: taskData.sourceImage, referenceImage: taskData.referenceImage, type: taskData.type, upscaleModel: taskData.upscaleModel, fixColors: taskData.fixColors, fixContrast: taskData.fixContrast, fixRadius: taskData.fixRadius });
 		result.status = result.status || "done";
 		result.taskData = ParamUtil.fromDTHGen(result.taskData);
 		return result;
@@ -155,5 +155,10 @@ namespace SDConnector {
 
 	export function imageURL(name: string): string {
 		return `/ui/results/${project}/${name}`;
+	}
+
+	// The scaled copy the server keeps beside every image, the query rides along.
+	export function thumbnailURL(name: string): string {
+		return `/ui/results/${project}/${name.replace(".png", "-small.jpg")}`;
 	}
 }

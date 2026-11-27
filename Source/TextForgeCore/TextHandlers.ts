@@ -74,7 +74,6 @@ class TextHandlers {
 				state.increment("count");
 				target = await state.expandName(target);
 				const output = state.getChannel(target);
-				// trimmed = await state.expandValue(trimmed);
 				await output.write(trimmed);
 			}
 		}
@@ -92,7 +91,6 @@ class TextHandlers {
 		}
 		target = await state.expandName(target);
 		const output = state.getChannel(target);
-		// result = await state.expandValue(result);
 		await output.write(result);
 	}
 

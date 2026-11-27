@@ -18,8 +18,9 @@ const QUEUE_FILE = 'queue.json';
 // Image formatting
 const IMAGE_SUFFIX = '.png';
 const IMAGE_DIGITS = 5;
+const THUMBNAIL_SUFFIX = '-small.jpg';
 
 // Model paths
-const DRAWTHINGS_MODELS_PATH = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
-const ESRGAN_PATH = 'realesrgan-ncnn-vulkan';
-const ESRGAN_MODELS_PATH = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/RealESRGAN");
+const DRAWTHINGS_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
+const ESRGAN_TOOL = SettingsUtil.getLocation("/ThinkTank/Prisms/Tools/realesrgan-ncnn-vulkan");
+const ESRGAN_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/RealESRGAN");

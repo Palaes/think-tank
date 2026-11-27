@@ -245,20 +245,6 @@ class ContextView {
 		}
 	}
 
-	public popMessage(): ContextEntry {
-		if (this.messages.length) {
-			const lastView = this.messages.pop();
-			lastView.getElement().remove();
-			this.current = this.messages[this.messages.length - 1] ?? null;
-			return lastView.getMessage();
-		}
-		return null;
-	}
-
-	public getContent(): string {
-		return this.chatContent.innerText;
-	}
-
 	private isAtBottom(): boolean {
 		return Math.abs(this.contentWrapper.scrollTop - this.contentWrapper.scrollHeight + this.contentWrapper.clientHeight) < 10;
 	}

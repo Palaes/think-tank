@@ -1,6 +1,7 @@
 /// <reference path="./ImageGenAdapter.ts" />
 /// <reference path="./DTHTTPAdapter.ts" />
 /// <reference path="./DTCLIAdapter.ts" />
+/// <reference path="./StabilityAdapter.ts" />
 
 namespace ImageGenService {
 	const adapters = {
@@ -8,7 +9,9 @@ namespace ImageGenService {
 		"dtcli": DTCLIAdapter,
 		"cli": DTCLIAdapter,
 		"dthttp": DTHTTPAdapter,
-		"http": DTHTTPAdapter
+		"http": DTHTTPAdapter,
+		"stability": StabilityAdapter,
+		"stableimage": StabilityAdapter
 	};
 
 	export const defaults: ImageGenParams = {
@@ -38,6 +41,9 @@ namespace ImageGenService {
 		hiResWidth: 1152,
 		hiResHeight: 768,
 		hiResStrength: 0.5,
+		tiled: false,
+		tileSize: 768,
+		tileOverlap: 256,
 		customSizeEmbed: false,
 		originalWidth: 768,
 		originalHeight: 512,
@@ -57,6 +63,8 @@ namespace ImageGenService {
 		result.targetHeight = params.targetHeight ?? result.height;
 		result.negativeWidth = params.negativeWidth ?? result.width;
 		result.negativeHeight = params.negativeHeight ?? result.height;
+		result.tileSize = params.tileSize ?? defaults.tileSize;
+		result.tileOverlap = params.tileOverlap ?? defaults.tileOverlap;
 		if (result.hiRes) {
 			const width = Math.min(result.width, result.hiResWidth);
 			const height = Math.min(result.height, result.hiResHeight);
@@ -68,7 +76,7 @@ namespace ImageGenService {
 		return result;
 	}
 
-	export async function generate(params: ImageGenParams, outputPath: string, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<string> {
+	export async function generate(params: ImageGenParams, outputPath: string, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<string[]> {
 		const adapter = adapters[params.APIType] ?? adapters["default"];
 		const converted = adapter.convertTo(normalize(params));
 		return adapter.generate(converted, outputPath, signal, onProgress);

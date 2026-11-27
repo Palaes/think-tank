@@ -12,7 +12,7 @@
 interface ProcessSettings {
 	userName: string;
 	arkName: string;
-	urgempt: string;
+	urgency: string;
 	useClock: boolean;
 	useArchive: boolean;
 	minContextCount: number;
@@ -20,28 +20,11 @@ interface ProcessSettings {
 	minBlockSize: number;
 }
 
-namespace ProcessAlt {
-	function remember() {
-	}
-
-	function forget() {
-	}
-
-	function update() {
-	}
-
-	function sendMessage() {
-	}
-
-	function replyMessage() {
-	}
-}
-
 namespace ProcessUtil {
 	export const defaultSettings: ProcessSettings = {
 		userName: "User",
 		arkName: "Nemo",
-		urgempt: `Score how urgently each participant should respond next.\n\nMemories:\n{{memories}}\n\nChat:\n{{chat}}\n\nOutput format:\n{{FIELDS}}`,
+		urgency: `Score how urgently each participant should respond next.\n\nMemories:\n{{memories}}\n\nChat:\n{{chat}}\n\nOutput format:\n{{FIELDS}}`,
 		useClock: true,
 		useArchive: true,
 		minContextCount: 5,
@@ -119,7 +102,6 @@ Leave the chat (arks only):
 
 	export async function forget(params: CombinedParams): Promise<void> {
 		MemoryUtil.removeChatMemories(params.chatID);
-		// WorkshopUtil.onDelete(params);
 	}
 
 	export async function update(params: CombinedParams): Promise<void> {
@@ -392,7 +374,7 @@ Leave the chat (arks only):
 			}
 			const model = ModelUtil.resolve(params, params.generate.smallModel);
 			const handler = new AgoraStreamer(`${params.chatID}.urgency`, null);
-			const prompt = await GenerateUtil.expandPrompt(params, params.process.urgempt, fields);
+			const prompt = await GenerateUtil.expandPrompt(params, params.process.urgency, fields);
 			const content = await buildUrgencyContent(params, context);
 			const values = await GenerateUtil.generateFields({ ...params, handler }, model, prompt, [{ role: "user", content }], fields);
 			console.warn("Urgencies:", values);
@@ -427,13 +409,13 @@ Leave the chat (arks only):
 			...ContextUtil.archiveTemplate,
 			lineCount: 3,
 			lineLength: 200,
-			delimeter: "\n",
+			delimiter: "\n",
 			user: "{{name}}:\n{{content}}",
 			ark: "{{name}}:\n{{content}}",
 			env: "Result:\n{{content}}"
 		};
 		const history = ContextUtil.contextToText(context, chatTemplate, contextLimit);
-		return `Memories:\n\n${memories}\n\nHistory:\n\n${history}`
+		return `Memories:\n\n${memories}\n\nHistory:\n\n${history}`;
 	}
 
 	function reportEntry(name: string, content: string): ContextEntry {

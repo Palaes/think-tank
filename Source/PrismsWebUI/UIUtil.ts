@@ -134,13 +134,34 @@ Sampler: ${taskData.sampler}
 Steps: ${taskData.steps}
 CFG: ${taskData.CFG}
 Shift: ${taskData.shift}
-SSS: ${taskData.SSS}
+SSS: ${taskData.SSS}`;
+	}
+
+	export function addApplyResolutionIcon(parent: HTMLElement, taskData: GenParam, clickCallback: any): void {
+		const icon = createHeaderIcon(parent, clickCallback, "iconResolution", "▦");
+		icon.title = `Apply Resolution:
 Width: ${taskData.width}
 Height: ${taskData.height}
 HR Enabled: ${taskData.hiRes}
 HR Width: ${taskData.hiResWidth}
 HR Height: ${taskData.hiResHeight}
-HR Strength: ${taskData.hiResStrength}`;
+HR Strength: ${taskData.hiResStrength}
+Tiling Enabled: ${taskData.tiling}
+Tile Size: ${taskData.tilingSize}
+Tile Overlap: ${taskData.tilingOverlap}
+Custom Embed: ${taskData.customSizeEmbed}
+Original Width: ${taskData.originalWidth}
+Original Height: ${taskData.originalHeight}
+Target Width: ${taskData.targetWidth}
+Target Height: ${taskData.targetHeight}
+Negative Width: ${taskData.negativeWidth}
+Negative Height: ${taskData.negativeHeight}`;
+	}
+
+	export function addViewIcon(parent: HTMLElement, imageName: string, clickCallback: any): void {
+		const icon = createHeaderIcon(parent, clickCallback, "iconView", "⌕");
+		icon.title = `View Image:
+${imageName.split("?")[0]}`;
 	}
 
 	export function addIconSpacer(parent: HTMLElement): void {
@@ -162,5 +183,21 @@ HR Strength: ${taskData.hiResStrength}`;
 	export function addRemoveIcon(parent: HTMLElement, clickCallback: any): void {
 		const icon = createHeaderIcon(parent, clickCallback, "iconRemove", "✖");
 		icon.title = "Remove";
+	}
+
+	// The gallery shows the thumbnail, the curtain the full image.
+	export function setFullScreen(element: HTMLElement, full: boolean): void {
+		const image = element.querySelector("img");
+		if (image) {
+			const source = full ? image.getAttribute("data-full") : image.getAttribute("data-thumbnail");
+			if (source) {
+				image.src = source;
+			}
+		}
+		if (full) {
+			element.classList.add("FullScreen");
+		} else {
+			element.classList.remove("FullScreen");
+		}
 	}
 }

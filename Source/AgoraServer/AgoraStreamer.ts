@@ -101,15 +101,15 @@ class AgoraStreamer {
 	}
 
 	public streamMessage(role: string, name: string, time: number): void {
-		this.streamRaw(`[[message role=${role} name=${encodeURIComponent(name)} time=${time}]]\n`)
+		this.streamRaw(`[[message role=${role} name=${encodeURIComponent(name)} time=${time}]]\n`);
 	}
 
 	public streamImage(name: string): void {
-		this.streamRaw(`[[image name=${encodeURIComponent(name)}]]\n`)
+		this.streamRaw(`[[image name=${encodeURIComponent(name)}]]\n`);
 	}
 
 	public streamDocument(name: string): void {
-		this.streamRaw(`[[document name=${encodeURIComponent(name)}]]\n`)
+		this.streamRaw(`[[document name=${encodeURIComponent(name)}]]\n`);
 	}
 
 	public streamEntry(entry: ContextEntry): void {

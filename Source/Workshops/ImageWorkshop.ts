@@ -103,14 +103,14 @@ View an image by name:
 		const parts = [];
 		for (const key in catalogueData) {
 			const entry = catalogueData[key];
-			parts.push(`image: ${key} description: ${entry.short}`)
+			parts.push(`image: ${key} description: ${entry.short}`);
 		}
 		const content = parts.join("\n");
 		return { type: "message", time: Date.now(), role: "env", name: "images-list", content };
 	}
 
 	export async function searchAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {
-		// TODO: Implement.
+		// TODO: Implement image search.
 		return null;
 	}
 
@@ -441,6 +441,10 @@ View an image by name:
 
 	export async function removeImage(name: string): Promise<string> {
 		const entry = await LibraryUtil.getEntry<ImageCatalogueEntry>(cataloguePath, name);
+		if (entry == null) {
+			await LibraryUtil.removeEntry(cataloguePath, name);
+			return name;
+		}
 		const files = getFileNames(name, entry.ext);
 		await removeFile(files.original);
 		await removeFile(files.large);

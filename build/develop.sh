@@ -8,6 +8,7 @@ tsc -w -p build/settings.web.json | errors &
 tsc -w -p build/prisms.server.json | errors &
 tsc -w -p build/prisms.web.json | errors &
 tsc -w -p build/textforge.server.json | errors &
+tsc -w -p build/textforge.tool.json | errors &
 tsc -w -p build/textforge.web.json | errors &
 
 ls server/agora.js | entr -r node server/agora.js --port 8091 > /dev/null &

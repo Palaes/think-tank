@@ -45,7 +45,7 @@ abstract class BasePreprocessor {
 					console.log(`Error message: ${message}`);
 				}
 			} else if (current) {
-				console.log("hadling:\n" + current);
+				console.log("handling:\n" + current);
 				this.handler(current);
 				++this.localIndex;
 				++this.globalIndex;

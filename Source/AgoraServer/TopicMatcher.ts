@@ -54,16 +54,6 @@ namespace TopicMatcher {
 		return scoreTerms(toTerms(text1), toTerms(text2));
 	}
 
-	// The same alignment for every text against one reference.
-	export function scoreTexts(reference: string, texts: string[]): number[] {
-		const terms = toTerms(reference);
-		const result = [];
-		for (const text of texts) {
-			result.push(scoreTerms(terms, toTerms(text)));
-		}
-		return result;
-	}
-
 	// The selection metric for a set: random surfacing, a slight weight lift,
 	// an age decay that halves at ten days, and the topic alignment.
 	// Higher is better and the noise is drawn fresh on every call.
@@ -83,59 +73,6 @@ namespace TopicMatcher {
 		for (const entry of entries) {
 			result.push(scoreMemory(entry, reference, minWeight, maxWeight, now));
 		}
-		return result;
-	}
-
-	// How strongly the topic changes at each boundary between entries, in 0..1,
-	// comparing everything before the boundary with everything after it.
-	export function scoreBlock(block: ContextEntry[]): number[] {
-		const parts: Dict<number>[] = [];
-		for (const entry of block) {
-			parts.push(toTerms(entry.type == "message" ? entry.content : ""));
-		}
-		const prefixes: Dict<number>[] = [];
-		let prefix: Dict<number> = {};
-		for (const part of parts) {
-			prefixes.push(prefix);
-			prefix = mergeTerms(prefix, part);
-		}
-		const suffixes: Dict<number>[] = [];
-		let suffix: Dict<number> = {};
-		for (let i = parts.length - 1; i >= 0; --i) {
-			suffix = mergeTerms(suffix, parts[i]);
-			suffixes[i] = suffix;
-		}
-		const result = [];
-		for (let i = 1; i < block.length; ++i) {
-			const score = scoreTerms(prefixes[i], suffixes[i]);
-			result.push(Math.max(0, 1 - score));
-		}
-		return result;
-	}
-
-	// Ranks memories by weight times the short's alignment, then returns the
-	// strongest count of them in time order. A missing weight counts as 5.
-	export function select(reference: string, entries: MemoryEntry[], count: number): MemoryEntry[] {
-		const texts = [];
-		for (const entry of entries) {
-			texts.push(entry.short ?? "");
-		}
-		const scores = scoreTexts(reference, texts);
-		const ranked = [];
-		for (let i = 0; i < entries.length; ++i) {
-			const weight = entries[i].weight ?? 5;
-			ranked.push({ entry: entries[i], rank: weight * scores[i] });
-		}
-		ranked.sort((a, b) => b.rank - a.rank);
-		const result = [];
-		const limit = Math.max(0, Math.floor(count));
-		for (const item of ranked) {
-			if (result.length >= limit) {
-				break;
-			}
-			result.push(item.entry);
-		}
-		result.sort((a, b) => a.start - b.start);
 		return result;
 	}
 
@@ -167,16 +104,6 @@ namespace TopicMatcher {
 		return { shorts, expanded };
 	}
 
-	// The denser selection.
-	export function selectVar1(reference: string, entries: MemoryEntry[], time: number): MemorySelection {
-		return selectMemories(reference, entries, time, 0.9, 10, 30, 0.5, 100, 300);
-	}
-
-	// The more stable selection.
-	export function selectVar2(reference: string, entries: MemoryEntry[], time: number): MemorySelection {
-		return selectMemories(reference, entries, time, 0.8, 15, 25, 0.3, 150, 250);
-	}
-
 	// Selects the memories to load for the given context, matched against its
 	// last few entries. The maximum counts come from the memory settings.
 	export function selectMemoriesFor(activeContext: ContextEntry[], memories: MemoryEntry[], shortMax: number = 300, longMax: number = 30): MemorySelection {
@@ -186,29 +113,6 @@ namespace TopicMatcher {
 			parts.push(ContextUtil.entryToText(activeContext[i], ContextUtil.minimalTemplate));
 		}
 		return selectMemories(parts.join("\n"), memories, Date.now(), 0.9, 10, longMax, 0.5, 100, shortMax);
-	}
-
-	// The boundary with the strongest topic change whose preceding user and ark
-	// content stays within minSize..maxSize, or -1 when no boundary qualifies.
-	export function split(block: ContextEntry[], minSize: number, maxSize: number): number {
-		const limits = scoreBlock(block);
-		let size = 0;
-		let best = -1;
-		let bestScore = 0;
-		for (let i = 1; i < block.length; ++i) {
-			const entry = block[i - 1];
-			if (entry.type == "message" && (entry.role == "user" || entry.role == "ark")) {
-				size += entry.content.length;
-			}
-			if (size < minSize || size > maxSize) {
-				continue;
-			}
-			if (best < 0 || limits[i - 1] > bestScore) {
-				best = i;
-				bestScore = limits[i - 1];
-			}
-		}
-		return best;
 	}
 
 	// Lowercase word counts without the function words and the shortest tokens.
@@ -276,14 +180,6 @@ namespace TopicMatcher {
 			}
 			result.push(item);
 			used.add(item.index);
-		}
-		return result;
-	}
-
-	function mergeTerms(terms: Dict<number>, addition: Dict<number>): Dict<number> {
-		const result = { ...terms };
-		for (const term in addition) {
-			result[term] = (result[term] ?? 0) + addition[term];
 		}
 		return result;
 	}

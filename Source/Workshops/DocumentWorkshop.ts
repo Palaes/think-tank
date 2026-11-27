@@ -47,7 +47,7 @@ namespace DocumentWorkshop {
 		rawCount: 3,
 		rawLines: 10,
 		rawLength: 200
-	}
+	};
 
 	export function getActions(params: CombinedParams): Dict<Dict<ActionCallback>> {
 		if (params.document.enabled) {
@@ -104,7 +104,7 @@ Read a document by name:
 	}
 
 	export async function searchAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {
-		// TODO: Implement search action.
+		// TODO: Implement document search.
 		return null;
 	}
 
@@ -182,7 +182,7 @@ Read a document by name:
 			await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short, long });
 			return { type: "document", name: `${name}.${ext}`, content: long };
 		}
-		params.handler.streamInfo("Describing document:")
+		params.handler.streamInfo("Describing document:");
 		const { title, short, long } = await describeContent(params, data);
 		const base = `${name}-${title}`;
 		await DocumentWorkshop.saveDocument(base, ext, data);

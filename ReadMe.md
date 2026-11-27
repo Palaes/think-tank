@@ -92,15 +92,18 @@ The interface is plain HTML, CSS and JavaScript. There is no framework, no clien
 
 ### Simple Build System
 
-Each application compiles to one JavaScript file with `tsc`:
+Each bundle compiles to one JavaScript file with `tsc`:
 
 ``` text
 Source/AgoraServer/AgoraServer.ts -> server/agora.js
 Source/AgoraWebUI/AgoraWebUI.ts -> web/agora-ui/main.js
+Source/ContentWebUI/SettingsEditor.ts
+  + Source/AgoraWebUI/Interface.ts -> web/content/main.js
 Source/PrismsServer/PrismsServer.ts -> server/prisms.js
 Source/PrismsWebUI/SDControl.ts -> web/prisms-ui/main.js
 Source/TextForgeServer/Main.ts -> server/textforge.js
 Source/TextForgeTool/Main.ts -> tool/textforge.js
+Source/TextForgeWebUI/TextForgeWebUI.ts -> web/textforge-ui/main.js
 ```
 
 The build configurations live in `build/`. The emit order matters, because the referenced files share one namespace per bundle.

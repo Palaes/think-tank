@@ -9,6 +9,8 @@ Settings pages and the direct editing API edit stored content. They are not conf
 
 Domain classes keep their domain names and defaults. They delegate storage mechanics to this layer.
 
+Current state: `Source/ContentServer/` holds only `LibraryUtil.ts`, and `Source/ContentWebUI/` holds `EditorUtil.ts` and `SettingsEditor.ts`. The primitives below are the planned extraction.
+
 ## Concepts
 
 ### JSONFile
@@ -133,9 +135,10 @@ Agora’s current layout is:
 Images/
   settings.json
   catalogue.json
-  <id>-Full.<ext>
-  <id>-LLM.png
-  <id>-Thumb.jpeg
+  Images/
+    <name>.original.<ext>
+    <name>.large.<ext>
+    <name>.small.<ext>
 ```
 
 Prisms’ current layout is:
@@ -143,8 +146,11 @@ Prisms’ current layout is:
 ```text
 <project>/
   history.json
-  <id>.png
+  <index>.png
+  <index>-small.jpg
 ```
+
+The generation queue is one file at the Prisms root, `~/ThinkTank/Prisms/queue.json`.
 
 The first implementation keeps both physical layouts behind `ImageStorage`. The UI receives variant URLs in stream metadata, so the physical layout can change later without touching `MessageView`.
 
@@ -170,6 +176,8 @@ Current routes:
 /api/content/image
 /api/content/todos
 /api/content/todo
+/api/content/ideas
+/api/content/idea
 ```
 
 The URLs share the `/api/content/` prefix. The handlers move.
@@ -208,7 +216,7 @@ interface EditorSource {
 }
 ```
 
-Add a page descriptor so the seven settings pages do not repeat the shell and the standard button wiring:
+Add a page descriptor so the settings pages do not repeat the shell and the standard button wiring:
 
 ```typescript
 interface EditorAction {

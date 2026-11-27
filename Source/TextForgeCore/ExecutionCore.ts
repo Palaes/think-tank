@@ -57,7 +57,6 @@ class ExecutionCore {
 			for (let i = 0; i < command.signature.length; ++i) {
 				resolved[i] = call.parameters[i] ?? command.signature[i].fallback;
 			}
-			// console.log(call.command, resolved);
 			await command.handler(state, ...resolved);
 		} else {
 			// TODO: Handle error.
