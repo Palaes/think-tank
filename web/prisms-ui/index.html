@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 	<meta charset="utf-8" />
-	<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1" />
+	<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, user-scalable=yes" />
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="black">
 	<title>Prisms</title>
@@ -125,6 +125,16 @@
 				<input id="control0Weight" type="range" min="0" max="2" step="0.05" value="1" />
 				<input type="number" SDTarget="controls/0/weight" SDType="float" />
 			</div>
+			<div class="row" combined>
+				<label for="control0Start">start</label>
+				<input id="control0Start" type="range" min="0" max="1" step="0.05" value="0" />
+				<input type="number" SDTarget="controls/0/start" SDType="float" />
+			</div>
+			<div class="row" combined>
+				<label for="control0End">end</label>
+				<input id="control0End" type="range" min="0" max="1" step="0.05" value="1" />
+				<input type="number" SDTarget="controls/0/end" SDType="float" />
+			</div>
 			<div class="row">
 				<label for="control1Model">control 2</label>
 				<select id="control1Model" SDTarget="controls/1/file" SDType="nest">
@@ -136,6 +146,16 @@
 				<input id="control1Weight" type="range" min="0" max="2" step="0.05" value="1" />
 				<input type="number" SDTarget="controls/1/weight" SDType="float" />
 			</div>
+			<div class="row" combined>
+				<label for="control1Start">start</label>
+				<input id="control1Start" type="range" min="0" max="1" step="0.05" value="0" />
+				<input type="number" SDTarget="controls/1/start" SDType="float" />
+			</div>
+			<div class="row" combined>
+				<label for="control1End">end</label>
+				<input id="control1End" type="range" min="0" max="1" step="0.05" value="1" />
+				<input type="number" SDTarget="controls/1/end" SDType="float" />
+			</div>
 			<div class="row">
 				<label for="control2Model">control 3</label>
 				<select id="control2Model" SDTarget="controls/2/file" SDType="nest">
@@ -146,6 +166,16 @@
 				<label for="control2Weight">weight</label>
 				<input id="control2Weight" type="range" min="0" max="2" step="0.05" value="1" />
 				<input type="number" SDTarget="controls/2/weight" SDType="float" />
+			</div>
+			<div class="row" combined>
+				<label for="control2Start">start</label>
+				<input id="control2Start" type="range" min="0" max="1" step="0.05" value="0" />
+				<input type="number" SDTarget="controls/2/start" SDType="float" />
+			</div>
+			<div class="row" combined>
+				<label for="control2End">end</label>
+				<input id="control2End" type="range" min="0" max="1" step="0.05" value="1" />
+				<input type="number" SDTarget="controls/2/end" SDType="float" />
 			</div>
 		</div>
 		<div id="sampling-group" collapsible class="collapsed group">

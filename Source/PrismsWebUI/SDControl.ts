@@ -317,6 +317,11 @@ namespace SDControl {
 		return !wasOnly;
 	}
 
+	export function selectOnly(genData: GenData): void {
+		applySelection(new Set([ genData.ID ]));
+		selectionAnchor = genData.ID;
+	}
+
 	// Select every image between the anchor and the clicked one.
 	export function selectRange(genData: GenData): void {
 		const IDs = allSelectionIDs();
@@ -644,6 +649,7 @@ namespace SDControl {
 			return;
 		}
 		polling = true;
+		let finished = false;
 		try {
 			const states = await SDConnector.getTaskStates(IDs);
 			for (const state of states) {
@@ -655,7 +661,14 @@ namespace SDControl {
 					genData.genTime = state.genTime ?? genData.genTime;
 					genData.progress = { seconds: state.seconds, percentage: state.percentage };
 					task.update(genData);
+					if (state.status == "done" || state.status == "error") {
+						finished = true;
+					}
 				}
+			}
+			// a finished batch unrolls into entries the states do not know about yet
+			if (finished) {
+				await pollHistory();
 			}
 		} catch (error) {
 			console.warn("Unable to poll task states.");
@@ -762,8 +775,9 @@ namespace SDControl {
 			loadProject(projectList.value);
 		});
 		upscalerList.addEventListener("change", event => {
-			if (upscalerList.value) {
-				upscaleSelection(upscalerList.value);
+			const option = upscalerList.selectedOptions[0];
+			if (option && option.value) {
+				upscaleSelection(option.value, option.dataset.scale);
 			}
 		});
 		const importInput: any = document.createElement("input");
@@ -778,9 +792,14 @@ namespace SDControl {
 
 		const savePresetButton = document.getElementById("savePreset");
 		savePresetButton.addEventListener("click", event => {
-			const name = window.prompt("preset name");
-			if (name) {
-				savePreset(name);
+			const selected = presetList.value;
+			const currentGroup = selected ? selected.split("/")[0] : "";
+			const group = window.prompt("preset group", currentGroup);
+			if (group) {
+				const name = window.prompt("preset name");
+				if (name) {
+					savePreset(group, name);
+				}
 			}
 		});
 		presetList.addEventListener("change", event => {
@@ -1002,15 +1021,28 @@ namespace SDControl {
 	}
 
 	function populateUpscalers(upscalers: string[]): void {
+		upscalerList.innerHTML = "";
 		const placeholder = document.createElement("option");
 		placeholder.value = "";
 		placeholder.textContent = "select";
 		upscalerList.appendChild(placeholder);
-		for (const name of upscalers) {
-			const option = document.createElement("option");
-			option.value = name;
-			option.textContent = name;
-			upscalerList.appendChild(option);
+		const scales = [
+			{ label: "scale x 1", value: "1" },
+			{ label: "scale x 2", value: "2" },
+			{ label: "scale x 3", value: "3" },
+			{ label: "max upscale", value: "max" }
+		];
+		for (const scale of scales) {
+			const optgroup = document.createElement("optgroup");
+			optgroup.label = scale.label;
+			for (const name of upscalers) {
+				const option = document.createElement("option");
+				option.value = name;
+				option.textContent = name;
+				option.dataset.scale = scale.value;
+				optgroup.appendChild(option);
+			}
+			upscalerList.appendChild(optgroup);
 		}
 	}
 
@@ -1030,25 +1062,31 @@ namespace SDControl {
 		placeholder.value = "";
 		placeholder.textContent = "select";
 		presetList.appendChild(placeholder);
-		for (const name in presets) {
-			presetsByName.set(name, presets[name]);
-			const option = document.createElement("option");
-			option.value = name;
-			option.textContent = name;
-			presetList.appendChild(option);
+		for (const group in presets) {
+			const optgroup = document.createElement("optgroup");
+			optgroup.label = group;
+			const entries = presets[group];
+			for (const name in entries) {
+				presetsByName.set(`${group}/${name}`, entries[name]);
+				const option = document.createElement("option");
+				option.value = `${group}/${name}`;
+				option.textContent = name;
+				optgroup.appendChild(option);
+			}
+			presetList.appendChild(optgroup);
 		}
 	}
 
-	async function savePreset(presetName: string): Promise<void> {
+	async function savePreset(group: string, presetName: string): Promise<void> {
 		try {
-			populatePresets(await SDConnector.savePreset(presetName, createTaskData()));
+			populatePresets(await SDConnector.savePreset(group, presetName, createTaskData()));
 		} catch (error) {
 			console.warn("Unable to save preset.");
 			console.trace(error);
 		}
 	}
 
-	async function upscaleSelection(model: string): Promise<void> {
+	async function upscaleSelection(model: string, scale: string): Promise<void> {
 		// the flags come from the checkboxes, the rest from the selected entry
 		const options = createTaskData();
 		for (const ID of selectedIDs) {
@@ -1057,6 +1095,7 @@ namespace SDControl {
 				const taskData = { ...genData.taskData as GenParam, type: "upscale", fixColors: options.fixColors, fixContrast: options.fixContrast, fixRadius: options.fixRadius };
 				taskData.sourceImage = `${SDConnector.project}/${genData.imageName.split("?")[0]}`;
 				taskData.upscaleModel = model;
+				taskData.upscaleScale = scale;
 				await submitTask(taskData);
 			}
 		}

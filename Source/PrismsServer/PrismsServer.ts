@@ -595,36 +595,49 @@ function toServerTask(task: GenParam): TaskData {
 	result.sourceImage = task.sourceImage;
 	result.type = task.type;
 	result.upscaleModel = task.upscaleModel;
+	result.upscaleScale = task.upscaleScale;
 	result.fixColors = task.fixColors;
 	result.fixContrast = task.fixContrast;
 	result.fixRadius = task.fixRadius;
 	return result;
 }
 
-// One history entry per batch result, but one adapter call per task.
+// One history entry per task, the batch is unrolled when its results arrive.
 async function enqueueTasks(project: string, tasks: TaskData[]): Promise<ServerGenData[]> {
-	const members: TaskData[] = [];
-	const ranges: { start: number, count: number, taskData: TaskData }[] = [];
 	for (const task of tasks) {
-		const count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
-		const start = members.length;
-		let seed = task.seed;
-		for (let i = 0; i < count; ++i) {
-			members.push({ ...task, batch_count: 1, seed });
-			seed = XSRandom.next(seed);
-		}
-		ranges.push({ start, count, taskData: { ...task, batch_count: count } });
+		normalizeControlRange(task);
+		task.batch_count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
 	}
-	const entries = await appendGens(project, members);
+	const entries = await appendGens(project, tasks);
 	const jobs: GenJob[] = [];
-	for (const range of ranges) {
-		const batch = entries.slice(range.start, range.start + range.count);
-		jobs.push({ project, IDs: batch.map(entry => entry.ID), taskData: range.taskData });
+	for (let i = 0; i < entries.length; ++i) {
+		jobs.push({ project, IDs: [ entries[i].ID ], taskData: tasks[i] });
 	}
 	if (jobs.length) {
 		await appendJobs(jobs);
 	}
 	return entries;
+}
+
+// Control guidance is a fraction of the sampling range.
+function normalizeControlRange(taskData: TaskData): void {
+	if (!Array.isArray(taskData.controls)) {
+		return;
+	}
+	for (const control of taskData.controls) {
+		if (control.guidance_start != null) {
+			const start = Number(control.guidance_start);
+			if (Number.isFinite(start)) {
+				control.guidance_start = Math.max(0, Math.min(1, start));
+			}
+		}
+		if (control.guidance_end != null) {
+			const end = Number(control.guidance_end);
+			if (Number.isFinite(end)) {
+				control.guidance_end = Math.max(0, Math.min(1, end));
+			}
+		}
+	}
 }
 
 // Only one queue runner is active at a time, the flag is per server process.
@@ -681,7 +694,7 @@ function getAPIHost(mode: string, targetBaseURL: string): string {
 	return null;
 }
 
-async function upscaleImage(taskData: TaskData, outputPath: string): Promise<string> {
+async function upscaleImage(taskData: TaskData, outputPath: string, onProgress?: ProgressHandler): Promise<string> {
 	const params: ImageSRParams = {
 		APIType: "resrgan",
 		APIHost: "",
@@ -689,7 +702,30 @@ async function upscaleImage(taskData: TaskData, outputPath: string): Promise<str
 		modelsPath: ESRGAN_MODELS,
 		model: taskData.upscaleModel
 	};
-	return ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath);
+	const result = await ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath, onProgress);
+	const scale = Math.floor(Number(taskData.upscaleScale));
+	if (scale >= 1) {
+		const source = await readPixelImage(getSourceFilePath(taskData.sourceImage));
+		const width = source.width * scale;
+		const height = source.height * scale;
+		const resizedPath = `${outputPath}.resize${IMAGE_SUFFIX}`;
+		try {
+			await ThumbnailUtil.resizeImage(outputPath, resizedPath, width, height);
+			if (NodeUtil.fs.existsSync(resizedPath)) {
+				NodeUtil.fs.renameSync(resizedPath, outputPath);
+				return Buffer.from(NodeUtil.readFileSync(outputPath)).toString("base64");
+			}
+		} finally {
+			if (NodeUtil.fs.existsSync(resizedPath)) {
+				try {
+					NodeUtil.removeSync(resizedPath);
+				} catch (e) {
+					// the scaler may have failed before writing anything
+				}
+			}
+		}
+	}
+	return result;
 }
 
 // The PNG reader only understands PNG. Anything else the system can open is
@@ -767,7 +803,7 @@ async function generateSpecialImage(project: string, ID: number, taskData: TaskD
 		NodeUtil.copySync(getSourceFilePath(taskData.sourceImage), outputPath);
 	} else {
 		console.log('Upscaling...');
-		imageBase64 = await upscaleImage(taskData, outputPath);
+		imageBase64 = await upscaleImage(taskData, outputPath, onProgress);
 	}
 	return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
 }
@@ -775,7 +811,8 @@ async function generateSpecialImage(project: string, ID: number, taskData: TaskD
 async function generateBatchImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
 	const startTime = Date.now();
 	const settings = getGenerationSettings();
-	const outputPaths = IDs.map(ID => getImageFilePath(project, ID));
+	const count = Math.max(1, Math.floor(Number(taskData.batch_count) || 1));
+	const outputPath = getImageFilePath(project, IDs[0]);
 	const params: ImageGenParams = {
 		...DTHTTPAdapter.convertFrom(taskData),
 		APIType: resolveAPIType(settings.mode),
@@ -785,15 +822,28 @@ async function generateBatchImages(project: string, IDs: number[], taskData: Tas
 		modelsFolder: settings.modelsFolder,
 		inputMode: taskData.sourceImage ? 'path' : 'raw',
 		inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
-		batchCount: IDs.length
+		batchCount: count
 	};
 	console.log(`Generating via ${params.APIType}...`);
-	const images = await ImageGenService.generate(params, outputPaths[0], signal, onProgress) ?? [];
+	const images = await ImageGenService.generate(params, outputPath, signal, onProgress) ?? [];
+	if (images.length == 0 || signal?.aborted) {
+		return [];
+	}
+	const resultIDs = [ IDs[0] ];
+	if (images.length > 1) {
+		const extras: TaskData[] = [];
+		for (let i = 1; i < images.length; ++i) {
+			extras.push({ ...taskData, batch_count: 1 });
+		}
+		for (const entry of await appendGens(project, extras)) {
+			resultIDs.push(entry.ID);
+		}
+	}
 	const result: Partial<ServerGenData>[] = [];
-	for (let i = 0; i < images.length && i < IDs.length; ++i) {
-		const outputPath = outputPaths[i];
-		await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[i], "base64"));
-		result.push(await finalizeImage(project, IDs[i], outputPath, images[i], taskData, startTime));
+	for (let i = 0; i < images.length; ++i) {
+		const path = getImageFilePath(project, resultIDs[i]);
+		await NodeUtil.writeFilePromise(path, Buffer.from(images[i], "base64"));
+		result.push(await finalizeImage(project, resultIDs[i], path, images[i], taskData, startTime));
 	}
 	return result;
 }
@@ -928,7 +978,6 @@ async function resumeInterruptedJobs(): Promise<void> {
 				if (entry.status == 'ongoing') {
 					entry.status = 'pending';
 					delete entry.startedDate;
-					entry.taskData = { ...entry.taskData, batch_count: 1 };
 					jobs.push({ project, IDs: [ entry.ID ], taskData: entry.taskData });
 					changed = true;
 				}
@@ -1251,6 +1300,12 @@ async function handleImportImages(requestData: any, response: any): Promise<any>
 			if (metadata.maskBlur !== undefined) {
 				taskData.mask_blur = metadata.maskBlur;
 			}
+			if (metadata.loras && metadata.loras.length) {
+				taskData.loras = metadata.loras.map(toTaskLoRA).filter(Boolean);
+			}
+			if (metadata.controls && metadata.controls.length) {
+				taskData.controls = metadata.controls.map(toTaskControl).filter(Boolean);
+			}
 			if (metadata.originalWidth != null) {
 				taskData.original_width = metadata.originalWidth;
 				taskData.original_height = metadata.originalHeight;
@@ -1280,6 +1335,34 @@ async function handleImportImages(requestData: any, response: any): Promise<any>
 		lock.release();
 	}
 	return { entries };
+}
+
+function toTaskLoRA(lora: ExtractedImageLoRA): DTHLoRAParam {
+	if (lora.file) {
+		return {
+			file: lora.file,
+			weight: lora.weight ?? 1
+		};
+	}
+	return null;
+}
+
+function toTaskControl(control: ExtractedImageControl): DTHControlParam {
+	if (control.file) {
+		return {
+			file: control.file,
+			weight: control.weight ?? 1,
+			control_importance: control.controlImportance ?? "balanced",
+			guidance_start: control.guidanceStart ?? 0,
+			guidance_end: control.guidanceEnd ?? 1,
+			input_override: control.inputOverride ?? "",
+			target_blocks: control.targetBlocks ?? [],
+			no_prompt: control.noPrompt ?? false,
+			down_sampling_rate: control.downSamplingRate ?? 1,
+			global_average_pooling: control.globalAveragePooling ?? false
+		};
+	}
+	return null;
 }
 
 async function handleMoveGenPrev(requestData: any, response: any): Promise<any> {
@@ -1478,9 +1561,15 @@ async function handlePresets(requestData: any, response: any): Promise<any> {
 		const settings = FileUtil.readJSONSync(settingsFilePath) || {};
 		const presets = settings.presets || {};
 		let changed = false;
-		for (const name in requestData) {
-			presets[name] = requestData[name];
-			changed = true;
+		for (const group in requestData) {
+			const entries = requestData[group];
+			if (presets[group] == null) {
+				presets[group] = {};
+			}
+			for (const name in entries) {
+				presets[group][name] = entries[name];
+				changed = true;
+			}
 		}
 		if (changed) {
 			settings.presets = presets;

@@ -158,12 +158,6 @@ Negative Width: ${taskData.negativeWidth}
 Negative Height: ${taskData.negativeHeight}`;
 	}
 
-	export function addViewIcon(parent: HTMLElement, imageName: string, clickCallback: any): void {
-		const icon = createHeaderIcon(parent, clickCallback, "iconView", "⌕");
-		icon.title = `View Image:
-${imageName.split("?")[0]}`;
-	}
-
 	export function addIconSpacer(parent: HTMLElement): void {
 		const result = document.createElement("div");
 		result.classList.add("iconSpacer");

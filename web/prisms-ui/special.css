@@ -178,8 +178,7 @@
 
 .iconSeed,
 .iconParam,
-.iconResolution,
-.iconView {
+.iconResolution {
 	position: relative;
 	top: 1pt;
 	font-family: "Apple Symbols", Symbol, Arial;

@@ -39,6 +39,7 @@ interface GenParam {
 	// job
 	type?: string;
 	upscaleModel?: string;
+	upscaleScale?: string;
 	fixColors?: boolean;
 	fixContrast?: boolean;
 	fixRadius?: number;

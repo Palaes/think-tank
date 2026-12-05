@@ -257,7 +257,7 @@ A reference reaches the transcript as its name, and the description behind it is
 
 Memory belongs to the Ark, not to the chat, and it has three layers of life.
 
-The active layer is a projection, not a conclusion. Every update keeps an `active-<chatID>` catalogue entry as a reference to the chat, without copying the context. On recall only the newest `activeLimit` references are read; each source chat's active context passes through the minimal template with `activeEntries` entries, `activeLines` lines and `activeLength` characters. This costs no model call.
+The active layer is a projection, not a conclusion. Every update keeps an `active-<chatID>` catalogue entry as a reference to the chat, without copying the context. On recall only the newest `activeCount` references are read; each source chat's active context passes through the minimal template with `activeEntries` entries, `activeLines` lines and `activeLength` characters. This costs no model call.
 
 The frozen layer is condensation. When the active context crosses `contextLimit`, the oldest entries move into the chat's `archive.json` and the block is handed to the main model with the memory prompt. The answer has a short line, a tags line, a weight and the note body. The short line, the covered time range, the source chat and the weight are filed in the Ark's `catalogue.json`, and the body is written beside it in `Memories`. The tags line is parsed but currently dropped.
 

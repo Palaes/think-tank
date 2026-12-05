@@ -15,14 +15,16 @@
 interface MemorySettings {
 	model: string;
 	prompt: string;
-	shortLimit: number;
-	longLimit: number;
-	chatShortLimit: number;
-	chatLongLimit: number;
-	activeLimit: number;
+	timeBasedShorts: number;
+	timeBasedLongs: number;
+	activeCount: number;
 	activeEntries: number;
 	activeLines: number;
 	activeLength: number;
+	currentChatShorts: number;
+	currentChatLongs: number;
+	topicBasedShorts: number;
+	topicBasedLongs: number;
 	allowRead: boolean;
 	allowWrite: boolean;
 }
@@ -38,18 +40,24 @@ interface MemoryEntry {
 
 namespace MemoryUtil {
 	const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
+	const timeLongFloor = 0.6;
+	const timeShortFloor = 0.2;
+	const topicLongScoreFloor = 0.5;
+	const topicShortScoreFloor = 0.3;
 
 	export const defaultSettings: MemorySettings = {
 		model: "default",
 		prompt: "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
-		shortLimit: 80,
-		longLimit: 8,
-		chatShortLimit: 20,
-		chatLongLimit: 2,
-		activeLimit: 2,
+		timeBasedShorts: 200,
+		timeBasedLongs: 20,
+		activeCount: 2,
 		activeEntries: 8,
 		activeLines: 2,
 		activeLength: 80,
+		currentChatShorts: 10,
+		currentChatLongs: 5,
+		topicBasedShorts: 10,
+		topicBasedLongs: 5,
 		allowRead: true,
 		allowWrite: true
 	};
@@ -227,12 +235,10 @@ namespace MemoryUtil {
 				names.set(entry, name);
 			}
 		}
-		const activeNames = [];
-		const activeContents: Dict<string> = {};
 		const activeTemplate = { ...ContextUtil.minimalTemplate, lineCount: params.memory.activeLines, lineLength: params.memory.activeLength };
-		const activeCount = Math.max(0, Math.floor(params.memory.activeLimit));
-		const recent = activeCount ? actives.slice(-activeCount) : [];
-		for (const name of recent) {
+		const activeCount = Math.max(0, Math.floor(params.memory.activeCount));
+		const activeLines = [];
+		for (const name of activeCount ? actives.slice(-activeCount) : []) {
 			const entry = memory[name];
 			const sourceContext = await ContextUtil.loadActive(entry.source);
 			const content = ContextUtil.contextToText(sourceContext ?? [], activeTemplate, params.memory.activeEntries);
@@ -242,65 +248,44 @@ namespace MemoryUtil {
 					await removeMemoryEntry(params.process.arkName, name);
 				}
 			} else {
-				activeNames.push(name);
-				activeContents[name] = content;
-			}
-		}
-		// a part of the quota stays for the chat at hand, the rest picks from the other chats
-		const chatShortLimit = Math.max(0, Math.floor(params.memory.chatShortLimit));
-		const chatLongLimit = Math.max(0, Math.floor(params.memory.chatLongLimit));
-		const otherShortLimit = Math.max(0, params.memory.shortLimit - chatShortLimit);
-		const otherLongLimit = Math.max(0, params.memory.longLimit - chatLongLimit);
-		const chatSelection = TopicMatcher.selectMemoriesFor(context, chatEntries, chatShortLimit, chatLongLimit);
-		// the chat's leftovers stay candidates for the other chats' quota
-		const chatSelected = new Set<MemoryEntry>([ ...chatSelection.shorts, ...chatSelection.expanded ]);
-		const otherPool = [ ...otherEntries ];
-		for (const entry of chatEntries) {
-			if (chatSelected.has(entry) == false) {
-				otherPool.push(entry);
-			}
-		}
-		const otherSelection = TopicMatcher.selectMemoriesFor(context, otherPool, otherShortLimit, otherLongLimit);
-		// the quota picks the memories, the source decides the section
-		const otherShorts = [];
-		const otherExpanded = [];
-		const chatShorts = [ ...chatSelection.shorts ];
-		const chatExpanded = [ ...chatSelection.expanded ];
-		for (const entry of otherSelection.shorts) {
-			if (entry.source == params.chatID) {
-				chatShorts.push(entry);
-			} else {
-				otherShorts.push(entry);
-			}
-		}
-		for (const entry of otherSelection.expanded) {
-			if (entry.source == params.chatID) {
-				chatExpanded.push(entry);
-			} else {
-				otherExpanded.push(entry);
-			}
-		}
-		const activeLines = [];
-		if (useActives) {
-			for (const name of activeNames) {
-				const entry = memory[name];
-				const content = activeContents[name];
 				activeLines.push(`Active memory from ${entry.source}:\n\n${content}\n`);
 			}
 		}
-		const otherLines = await buildMemoryLines(params.process.arkName, { shorts: otherShorts, expanded: otherExpanded }, names, activeLines);
-		const chatLines = await buildMemoryLines(params.process.arkName, { shorts: chatShorts, expanded: chatExpanded }, names, []);
-		const lines = [];
-		if (otherLines.length && chatLines.length) {
-			lines.push("Memories from other chats:\n");
-			lines.push(...otherLines);
-			lines.push("Memories from this chat:\n");
-			lines.push(...chatLines);
-		} else if (otherLines.length) {
-			lines.push(...otherLines);
-		} else {
-			lines.push(...chatLines);
+		// the current chat gives the newest, the other chats fill the time quota, the remainder the topic quota
+		const chatLongs = Math.max(0, Math.floor(params.memory.currentChatLongs));
+		const chatShorts = Math.max(0, Math.floor(params.memory.currentChatShorts));
+		const chatSelection = TopicMatcher.selectRecent(chatEntries, chatLongs, chatShorts);
+		const timeLongs = Math.max(0, Math.floor(params.memory.timeBasedLongs) - chatSelection.expanded.length);
+		const timeShorts = Math.max(0, Math.floor(params.memory.timeBasedShorts) - chatSelection.shorts.length);
+		const topicLongs = Math.max(0, Math.floor(params.memory.topicBasedLongs));
+		const topicShorts = Math.max(0, Math.floor(params.memory.topicBasedShorts));
+		const timeSelection = TopicMatcher.selectByProfile(context, otherEntries, TopicMatcher.timeProfile, timeLongs, timeShorts, timeLongFloor, timeShortFloor);
+		// the time quota leaves the weak ones behind, the topic quota may still reach them
+		const timeSelected = new Set<MemoryEntry>([ ...timeSelection.shorts, ...timeSelection.expanded ]);
+		const chatSelected = new Set<MemoryEntry>([ ...chatSelection.shorts, ...chatSelection.expanded ]);
+		const topicPool = [];
+		for (const entry of otherEntries) {
+			if (timeSelected.has(entry) == false) {
+				topicPool.push(entry);
+			}
 		}
+		for (const entry of chatEntries) {
+			if (chatSelected.has(entry) == false) {
+				topicPool.push(entry);
+			}
+		}
+		const topicSelection = TopicMatcher.selectByProfile(context, topicPool, TopicMatcher.topicProfile, topicLongs, topicShorts, topicLongScoreFloor, topicShortScoreFloor);
+		const lines = [];
+		appendShorts(lines, "Older memories:\n", timeSelection.shorts);
+		await appendLongs(lines, "Recent memories:\n", timeSelection.expanded, params.process.arkName, names);
+		if (useActives && activeLines.length) {
+			lines.push("Latest from other chats:\n");
+			lines.push(...activeLines);
+		}
+		appendShorts(lines, "Older memories from this chat:\n", chatSelection.shorts);
+		await appendLongs(lines, "Recent memories from this chat:\n", chatSelection.expanded, params.process.arkName, names);
+		appendShorts(lines, "Loosely related memories:\n", topicSelection.shorts);
+		await appendLongs(lines, "Closely related memories:\n", topicSelection.expanded, params.process.arkName, names);
 		return lines.join("\n").trim();
 	}
 
@@ -327,16 +312,24 @@ namespace MemoryUtil {
 		return result;
 	}
 
-	async function buildMemoryLines(arkName: string, selection: MemorySelection, names: Map<MemoryEntry, string>, activeLines: string[]): Promise<string[]> {
-		const lines = [];
-		if (selection.shorts.length) {
-			for (const entry of selection.shorts) {
-				const date = DateUtil.toLocalDate(entry.start);
-				lines.push(`${date} – ${entry.short}`);
-			}
-			lines.push("");
+	function appendShorts(lines: string[], header: string, entries: MemoryEntry[]): void {
+		if (entries.length == 0) {
+			return;
 		}
-		for (const entry of selection.expanded) {
+		lines.push(header);
+		for (const entry of entries) {
+			const date = DateUtil.toLocalDate(entry.start);
+			lines.push(`${date} – ${entry.short}`);
+		}
+		lines.push("");
+	}
+
+	async function appendLongs(lines: string[], header: string, entries: MemoryEntry[], arkName: string, names: Map<MemoryEntry, string>): Promise<void> {
+		if (entries.length == 0) {
+			return;
+		}
+		lines.push(header);
+		for (const entry of entries) {
 			const name = names.get(entry);
 			const start = DateUtil.toLocalFull(entry.start);
 			const end = DateUtil.toLocalFull(entry.end);
@@ -344,8 +337,6 @@ namespace MemoryUtil {
 			const content = await FileUtil.readTextLocked(path) ?? "";
 			lines.push(`Memory from ${entry.source} at ${start} to ${end}:\n\n${content}\n`);
 		}
-		lines.push(...activeLines);
-		return lines;
 	}
 
 	async function addMemoryEntry(arkName: string, name: string, content: string, entry: MemoryEntry): Promise<void> {

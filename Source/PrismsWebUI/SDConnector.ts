@@ -97,7 +97,7 @@ namespace SDConnector {
 
 	export async function generate(taskData: GenParam) {
 		const converted = ParamUtil.toDTHGen(taskData);
-		const result = await getResponse("/api/generate", "POST", { ...converted, project, sourceImage: taskData.sourceImage, referenceImage: taskData.referenceImage, type: taskData.type, upscaleModel: taskData.upscaleModel, fixColors: taskData.fixColors, fixContrast: taskData.fixContrast, fixRadius: taskData.fixRadius });
+		const result = await getResponse("/api/generate", "POST", { ...converted, project, sourceImage: taskData.sourceImage, referenceImage: taskData.referenceImage, type: taskData.type, upscaleModel: taskData.upscaleModel, upscaleScale: taskData.upscaleScale, fixColors: taskData.fixColors, fixContrast: taskData.fixContrast, fixRadius: taskData.fixRadius });
 		result.status = result.status || "done";
 		result.taskData = ParamUtil.fromDTHGen(result.taskData);
 		return result;
@@ -149,8 +149,8 @@ namespace SDConnector {
 		return getResponse("/api/presets", "POST", {});
 	}
 
-	export async function savePreset(presetName: string, preset: any) {
-		return getResponse("/api/presets", "POST", { [ presetName ]: preset });
+	export async function savePreset(group: string, presetName: string, preset: any) {
+		return getResponse("/api/presets", "POST", { [ group ]: { [ presetName ]: preset } });
 	}
 
 	export function imageURL(name: string): string {

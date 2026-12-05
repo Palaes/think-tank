@@ -882,6 +882,50 @@ var ImageMetadataUtil;
         setNumber(result, "targetHeight", data.target_height ?? v2.targetImageHeight ?? data.targetHeight);
         setNumber(result, "negativeOriginalWidth", data.negative_original_width ?? v2.negativeOriginalImageWidth ?? data.negativeOriginalWidth);
         setNumber(result, "negativeOriginalHeight", data.negative_original_height ?? v2.negativeOriginalImageHeight ?? data.negativeOriginalHeight);
+        readJsonLoRAs(result, data.loras);
+        readJsonControls(result, data.controls);
+    }
+    function readJsonLoRAs(result, value) {
+        if (!Array.isArray(value)) {
+            return;
+        }
+        const loras = [];
+        for (const item of value) {
+            if (item == null || typeof item.file != "string" || !item.file.trim()) {
+                continue;
+            }
+            const lora = { file: item.file.trim() };
+            setField(lora, "weight", readNumber(item.weight));
+            loras.push(lora);
+        }
+        if (loras.length) {
+            result.loras = loras;
+        }
+    }
+    function readJsonControls(result, value) {
+        if (!Array.isArray(value)) {
+            return;
+        }
+        const controls = [];
+        for (const item of value) {
+            if (item == null || typeof item.file != "string" || !item.file.trim()) {
+                continue;
+            }
+            const control = { file: item.file.trim() };
+            setField(control, "weight", readNumber(item.weight));
+            setField(control, "controlImportance", readString(item.controlImportance ?? item.control_importance));
+            setField(control, "guidanceStart", readNumber(item.guidanceStart ?? item.guidance_start));
+            setField(control, "guidanceEnd", readNumber(item.guidanceEnd ?? item.guidance_end));
+            setField(control, "noPrompt", readBoolean(item.noPrompt ?? item.no_prompt));
+            setField(control, "downSamplingRate", readNumber(item.downSamplingRate ?? item.down_sampling_rate));
+            setField(control, "globalAveragePooling", readBoolean(item.globalAveragePooling ?? item.global_average_pooling));
+            setField(control, "inputOverride", readString(item.inputOverride ?? item.input_override));
+            setField(control, "targetBlocks", Array.isArray(item.targetBlocks ?? item.target_blocks) ? (item.targetBlocks ?? item.target_blocks) : null);
+            controls.push(control);
+        }
+        if (controls.length) {
+            result.controls = controls;
+        }
     }
     function readParameterText(result, text) {
         const marker = text.match(/(?:Steps:\s*\d+|Sampler:\s*[^,\n]+|Guidance Scale:\s*[\d.]+|CFG scale:\s*[\d.]+|Seed:\s*\d+|Size:\s*\d+\s*[x×]\s*\d+|Model:\s*[^,\n]+|Strength:\s*[\d.]+|Seed Mode:\s*[^,\n]+)/i);
@@ -916,21 +960,103 @@ var ImageMetadataUtil;
             result.width = parseInt(size[1]);
             result.height = parseInt(size[2]);
         }
+        readOrdinalItems(result, parameterPart);
+    }
+    function readOrdinalItems(result, text) {
+        const loras = [];
+        const controls = [];
+        for (const line of text.split("\n")) {
+            const match = line.match(/^\s*(First|Second|Third|\d+\.)\s+(LoRA|Control)\s+(File|Weight):\s*(.*)$/i);
+            if (match == null) {
+                continue;
+            }
+            const index = readOrdinal(match[1]);
+            if (index < 0) {
+                continue;
+            }
+            const isFile = match[3].toLowerCase() == "file";
+            if (match[2].toLowerCase() == "lora") {
+                const lora = loras[index] || (loras[index] = {});
+                if (isFile) {
+                    setField(lora, "file", readString(match[4]));
+                }
+                else {
+                    setField(lora, "weight", readNumber(match[4]));
+                }
+            }
+            else {
+                const control = controls[index] || (controls[index] = {});
+                if (isFile) {
+                    setField(control, "file", readString(match[4]));
+                }
+                else {
+                    setField(control, "weight", readNumber(match[4]));
+                }
+            }
+        }
+        const usedLoRAs = loras.filter(item => item != null && item.file);
+        if (usedLoRAs.length) {
+            result.loras = usedLoRAs;
+        }
+        const usedControls = controls.filter(item => item != null && item.file);
+        if (usedControls.length) {
+            result.controls = usedControls;
+        }
+    }
+    function readOrdinal(text) {
+        switch (text.toLowerCase()) {
+            case "first":
+                return 0;
+            case "second":
+                return 1;
+            case "third":
+                return 2;
+        }
+        const index = parseInt(text);
+        if (!isNaN(index) && index > 0) {
+            return index - 1;
+        }
+        return -1;
     }
     function matchValue(text, pattern) {
         const match = text.match(pattern);
         return match ? match[1] : null;
     }
     function setString(result, key, value) {
-        if (typeof value == "string" && value.trim()) {
-            result[key] = value.trim();
+        const text = readString(value);
+        if (text != null) {
+            result[key] = text;
         }
     }
     function setNumber(result, key, value) {
-        const number = typeof value == "number" ? value : parseFloat(value);
-        if (!isNaN(number)) {
+        const number = readNumber(value);
+        if (number != null) {
             result[key] = number;
         }
+    }
+    function setField(target, key, value) {
+        if (value != null) {
+            target[key] = value;
+        }
+    }
+    function readString(value) {
+        if (typeof value == "string" && value.trim()) {
+            return value.trim();
+        }
+        return null;
+    }
+    function readNumber(value) {
+        const number = typeof value == "number" ? value : parseFloat(value);
+        if (!isNaN(number)) {
+            return number;
+        }
+        return null;
+    }
+    function readBoolean(value) {
+        if (typeof value == "boolean") {
+            return value;
+        }
+        return null;
     }
     function setSize(result, value) {
         if (typeof value == "string") {
@@ -1871,9 +1997,9 @@ var DTHTTPAdapter;
             strength: params.strength,
             hires_fix_strength: params.hiResStrength,
             tiled_decoding: params.tiled,
-            decoding_tile_width: params.tileSize,
-            decoding_tile_height: params.tileSize,
-            decoding_tile_overlap: params.tileOverlap,
+            decoding_tile_width: 768,
+            decoding_tile_height: 768,
+            decoding_tile_overlap: 128,
             tiled_diffusion: params.tiled,
             diffusion_tile_width: params.tileSize,
             diffusion_tile_height: params.tileSize,
@@ -2093,9 +2219,9 @@ var DTCLIAdapter;
             strength: params.strength,
             hiresFixStrength: params.hiResStrength,
             tiledDecoding: params.tiled,
-            decodingTileWidth: params.tileSize,
-            decodingTileHeight: params.tileSize,
-            decodingTileOverlap: params.tileOverlap,
+            decodingTileWidth: 768,
+            decodingTileHeight: 768,
+            decodingTileOverlap: 128,
             tiledDiffusion: params.tiled,
             diffusionTileWidth: params.tileSize,
             diffusionTileHeight: params.tileSize,
@@ -2628,12 +2754,71 @@ var RESRGANAdapter;
         return result;
     }
     RESRGANAdapter.listModels = listModels;
-    async function upscale(params, inputPath, outputPath) {
-        await NodeUtil.executeProcess(params.APITool, "", "-i", inputPath, "-o", outputPath, "-m", getModelsPath(params), "-n", params.model);
+    async function upscale(params, inputPath, outputPath, onProgress) {
+        await spawn(params.APITool, [
+            "-i", inputPath,
+            "-o", outputPath,
+            "-m", getModelsPath(params),
+            "-n", params.model
+        ], onProgress);
         const buffer = NodeUtil.readFileSync(outputPath);
         return buffer.toString("base64");
     }
     RESRGANAdapter.upscale = upscale;
+    function spawn(tool, args, onProgress) {
+        const child = NodeUtil.process.spawn(tool, args);
+        return new Promise((resolve, reject) => {
+            let stderr = "";
+            let progressText = "";
+            const collectProgress = (text) => {
+                if (!onProgress) {
+                    return;
+                }
+                progressText += text;
+                if (progressText.length > 4096) {
+                    progressText = progressText.slice(-4096);
+                }
+                const percentage = parseProgress(progressText);
+                if (percentage != null) {
+                    onProgress(percentage);
+                }
+            };
+            child.stdout.on("data", data => {
+                const str = data.toString();
+                process.stdout.write(str);
+                collectProgress(str);
+            });
+            child.stderr.on("data", data => {
+                const str = data.toString();
+                stderr += str;
+                process.stderr.write(str);
+                collectProgress(str);
+            });
+            child.on("close", code => {
+                if (code) {
+                    reject(new Error(`${tool} failed with code ${code}: ${stderr}`));
+                }
+                else {
+                    resolve();
+                }
+            });
+            child.on("error", error => {
+                reject(error);
+            });
+        });
+    }
+    function parseProgress(text) {
+        let percentage = null;
+        let match;
+        const pattern = /(\d+(?:\.\d+)?)\s*%/g;
+        while (match = pattern.exec(text)) {
+            percentage = parseFloat(match[1]);
+        }
+        if (percentage == null) {
+            return null;
+        }
+        return Math.max(0, Math.min(100, percentage));
+    }
     function getModelsPath(params) {
         if (params.modelsPath == null) {
             return null;
@@ -2684,10 +2869,10 @@ var ImageSRService;
         return adapter.listModels(normalized);
     }
     ImageSRService.listModels = listModels;
-    async function upscale(params, inputPath, outputPath) {
+    async function upscale(params, inputPath, outputPath, onProgress) {
         const normalized = normalize(params);
         const adapter = adapters[normalized.APIType] ?? adapters["default"];
-        return adapter.upscale(normalized, inputPath, outputPath);
+        return adapter.upscale(normalized, inputPath, outputPath, onProgress);
     }
     ImageSRService.upscale = upscale;
 })(ImageSRService || (ImageSRService = {}));
@@ -3660,15 +3845,19 @@ var ThumbnailUtil;
 (function (ThumbnailUtil) {
     ThumbnailUtil.size = 768;
     let command = null;
+    let resizeCommand = null;
     async function detectCommand() {
         if (await NodeUtil.executeProcess("sips", "", "--help")) {
             command = `sips -Z ${ThumbnailUtil.size} -s format jpeg {{input}} --out {{output}}`;
+            resizeCommand = `sips -z {{height}} {{width}} {{input}} --out {{output}}`;
         }
         else if (await NodeUtil.executeProcess("ffmpeg", "", "-version")) {
             command = `ffmpeg -y -i {{input}} -vf scale=${ThumbnailUtil.size}:${ThumbnailUtil.size}:force_original_aspect_ratio=decrease {{output}}`;
+            resizeCommand = `ffmpeg -y -i {{input}} -vf scale={{width}}:{{height}} {{output}}`;
         }
         else if (await NodeUtil.executeProcess("magick", "", "-version")) {
             command = `magick {{input}} -resize ${ThumbnailUtil.size}x${ThumbnailUtil.size} {{output}}`;
+            resizeCommand = `magick {{input}} -resize {{width}}x{{height}}! {{output}}`;
         }
     }
     ThumbnailUtil.detectCommand = detectCommand;
@@ -3676,15 +3865,32 @@ var ThumbnailUtil;
         if (command == null) {
             return;
         }
-        const args = [];
-        for (const part of command.split(" ")) {
-            args.push(part
-                .replace("{{input}}", inputPath)
-                .replace("{{output}}", outputPath));
-        }
-        await NodeUtil.executeProcess(args[0], "", ...args.slice(1));
+        await runCommand(command, inputPath, outputPath, null, null);
     }
     ThumbnailUtil.convertImage = convertImage;
+    async function resizeImage(inputPath, outputPath, width, height) {
+        if (resizeCommand == null) {
+            return;
+        }
+        await runCommand(resizeCommand, inputPath, outputPath, width, height);
+    }
+    ThumbnailUtil.resizeImage = resizeImage;
+    function runCommand(template, inputPath, outputPath, width, height) {
+        const args = [];
+        for (const part of template.split(" ")) {
+            let arg = part
+                .replace("{{input}}", inputPath)
+                .replace("{{output}}", outputPath);
+            if (width != null) {
+                arg = arg.replace("{{width}}", `${width}`);
+            }
+            if (height != null) {
+                arg = arg.replace("{{height}}", `${height}`);
+            }
+            args.push(arg);
+        }
+        return NodeUtil.executeProcess(args[0], "", ...args.slice(1));
+    }
 })(ThumbnailUtil || (ThumbnailUtil = {}));
 let serverPort = DEFAULT_SERVER_PORT;
 let targetPort = DEFAULT_TARGET_PORT;
@@ -4205,34 +4411,45 @@ function toServerTask(task) {
     result.sourceImage = task.sourceImage;
     result.type = task.type;
     result.upscaleModel = task.upscaleModel;
+    result.upscaleScale = task.upscaleScale;
     result.fixColors = task.fixColors;
     result.fixContrast = task.fixContrast;
     result.fixRadius = task.fixRadius;
     return result;
 }
 async function enqueueTasks(project, tasks) {
-    const members = [];
-    const ranges = [];
     for (const task of tasks) {
-        const count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
-        const start = members.length;
-        let seed = task.seed;
-        for (let i = 0; i < count; ++i) {
-            members.push({ ...task, batch_count: 1, seed });
-            seed = XSRandom.next(seed);
-        }
-        ranges.push({ start, count, taskData: { ...task, batch_count: count } });
+        normalizeControlRange(task);
+        task.batch_count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
     }
-    const entries = await appendGens(project, members);
+    const entries = await appendGens(project, tasks);
     const jobs = [];
-    for (const range of ranges) {
-        const batch = entries.slice(range.start, range.start + range.count);
-        jobs.push({ project, IDs: batch.map(entry => entry.ID), taskData: range.taskData });
+    for (let i = 0; i < entries.length; ++i) {
+        jobs.push({ project, IDs: [entries[i].ID], taskData: tasks[i] });
     }
     if (jobs.length) {
         await appendJobs(jobs);
     }
     return entries;
+}
+function normalizeControlRange(taskData) {
+    if (!Array.isArray(taskData.controls)) {
+        return;
+    }
+    for (const control of taskData.controls) {
+        if (control.guidance_start != null) {
+            const start = Number(control.guidance_start);
+            if (Number.isFinite(start)) {
+                control.guidance_start = Math.max(0, Math.min(1, start));
+            }
+        }
+        if (control.guidance_end != null) {
+            const end = Number(control.guidance_end);
+            if (Number.isFinite(end)) {
+                control.guidance_end = Math.max(0, Math.min(1, end));
+            }
+        }
+    }
 }
 let queueRunning = false;
 const activeAborts = new Map();
@@ -4277,7 +4494,7 @@ function getAPIHost(mode, targetBaseURL) {
     }
     return null;
 }
-async function upscaleImage(taskData, outputPath) {
+async function upscaleImage(taskData, outputPath, onProgress) {
     const params = {
         APIType: "resrgan",
         APIHost: "",
@@ -4285,7 +4502,31 @@ async function upscaleImage(taskData, outputPath) {
         modelsPath: ESRGAN_MODELS,
         model: taskData.upscaleModel
     };
-    return ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath);
+    const result = await ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath, onProgress);
+    const scale = Math.floor(Number(taskData.upscaleScale));
+    if (scale >= 1) {
+        const source = await readPixelImage(getSourceFilePath(taskData.sourceImage));
+        const width = source.width * scale;
+        const height = source.height * scale;
+        const resizedPath = `${outputPath}.resize${IMAGE_SUFFIX}`;
+        try {
+            await ThumbnailUtil.resizeImage(outputPath, resizedPath, width, height);
+            if (NodeUtil.fs.existsSync(resizedPath)) {
+                NodeUtil.fs.renameSync(resizedPath, outputPath);
+                return Buffer.from(NodeUtil.readFileSync(outputPath)).toString("base64");
+            }
+        }
+        finally {
+            if (NodeUtil.fs.existsSync(resizedPath)) {
+                try {
+                    NodeUtil.removeSync(resizedPath);
+                }
+                catch (e) {
+                }
+            }
+        }
+    }
+    return result;
 }
 async function readPixelImage(path) {
     const inflate = (data) => NodeUtil.zlib.inflateSync(data);
@@ -4356,14 +4597,15 @@ async function generateSpecialImage(project, ID, taskData, signal, onProgress) {
     }
     else {
         console.log('Upscaling...');
-        imageBase64 = await upscaleImage(taskData, outputPath);
+        imageBase64 = await upscaleImage(taskData, outputPath, onProgress);
     }
     return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
 }
 async function generateBatchImages(project, IDs, taskData, signal, onProgress) {
     const startTime = Date.now();
     const settings = getGenerationSettings();
-    const outputPaths = IDs.map(ID => getImageFilePath(project, ID));
+    const count = Math.max(1, Math.floor(Number(taskData.batch_count) || 1));
+    const outputPath = getImageFilePath(project, IDs[0]);
     const params = {
         ...DTHTTPAdapter.convertFrom(taskData),
         APIType: resolveAPIType(settings.mode),
@@ -4373,15 +4615,28 @@ async function generateBatchImages(project, IDs, taskData, signal, onProgress) {
         modelsFolder: settings.modelsFolder,
         inputMode: taskData.sourceImage ? 'path' : 'raw',
         inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
-        batchCount: IDs.length
+        batchCount: count
     };
     console.log(`Generating via ${params.APIType}...`);
-    const images = await ImageGenService.generate(params, outputPaths[0], signal, onProgress) ?? [];
+    const images = await ImageGenService.generate(params, outputPath, signal, onProgress) ?? [];
+    if (images.length == 0 || signal?.aborted) {
+        return [];
+    }
+    const resultIDs = [IDs[0]];
+    if (images.length > 1) {
+        const extras = [];
+        for (let i = 1; i < images.length; ++i) {
+            extras.push({ ...taskData, batch_count: 1 });
+        }
+        for (const entry of await appendGens(project, extras)) {
+            resultIDs.push(entry.ID);
+        }
+    }
     const result = [];
-    for (let i = 0; i < images.length && i < IDs.length; ++i) {
-        const outputPath = outputPaths[i];
-        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[i], "base64"));
-        result.push(await finalizeImage(project, IDs[i], outputPath, images[i], taskData, startTime));
+    for (let i = 0; i < images.length; ++i) {
+        const path = getImageFilePath(project, resultIDs[i]);
+        await NodeUtil.writeFilePromise(path, Buffer.from(images[i], "base64"));
+        result.push(await finalizeImage(project, resultIDs[i], path, images[i], taskData, startTime));
     }
     return result;
 }
@@ -4511,7 +4766,6 @@ async function resumeInterruptedJobs() {
                 if (entry.status == 'ongoing') {
                     entry.status = 'pending';
                     delete entry.startedDate;
-                    entry.taskData = { ...entry.taskData, batch_count: 1 };
                     jobs.push({ project, IDs: [entry.ID], taskData: entry.taskData });
                     changed = true;
                 }
@@ -4807,6 +5061,12 @@ async function handleImportImages(requestData, response) {
             if (metadata.maskBlur !== undefined) {
                 taskData.mask_blur = metadata.maskBlur;
             }
+            if (metadata.loras && metadata.loras.length) {
+                taskData.loras = metadata.loras.map(toTaskLoRA).filter(Boolean);
+            }
+            if (metadata.controls && metadata.controls.length) {
+                taskData.controls = metadata.controls.map(toTaskControl).filter(Boolean);
+            }
             if (metadata.originalWidth != null) {
                 taskData.original_width = metadata.originalWidth;
                 taskData.original_height = metadata.originalHeight;
@@ -4837,6 +5097,32 @@ async function handleImportImages(requestData, response) {
         lock.release();
     }
     return { entries };
+}
+function toTaskLoRA(lora) {
+    if (lora.file) {
+        return {
+            file: lora.file,
+            weight: lora.weight ?? 1
+        };
+    }
+    return null;
+}
+function toTaskControl(control) {
+    if (control.file) {
+        return {
+            file: control.file,
+            weight: control.weight ?? 1,
+            control_importance: control.controlImportance ?? "balanced",
+            guidance_start: control.guidanceStart ?? 0,
+            guidance_end: control.guidanceEnd ?? 1,
+            input_override: control.inputOverride ?? "",
+            target_blocks: control.targetBlocks ?? [],
+            no_prompt: control.noPrompt ?? false,
+            down_sampling_rate: control.downSamplingRate ?? 1,
+            global_average_pooling: control.globalAveragePooling ?? false
+        };
+    }
+    return null;
 }
 async function handleMoveGenPrev(requestData, response) {
     const project = getProject(requestData);
@@ -5008,9 +5294,15 @@ async function handlePresets(requestData, response) {
         const settings = FileUtil.readJSONSync(settingsFilePath) || {};
         const presets = settings.presets || {};
         let changed = false;
-        for (const name in requestData) {
-            presets[name] = requestData[name];
-            changed = true;
+        for (const group in requestData) {
+            const entries = requestData[group];
+            if (presets[group] == null) {
+                presets[group] = {};
+            }
+            for (const name in entries) {
+                presets[group][name] = entries[name];
+                changed = true;
+            }
         }
         if (changed) {
             settings.presets = presets;

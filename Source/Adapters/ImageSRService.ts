@@ -26,9 +26,9 @@ namespace ImageSRService {
 		return adapter.listModels(normalized);
 	}
 
-	export async function upscale(params: ImageSRParams, inputPath: string, outputPath: string): Promise<string> {
+	export async function upscale(params: ImageSRParams, inputPath: string, outputPath: string, onProgress?: ProgressHandler): Promise<string> {
 		const normalized = normalize(params);
 		const adapter = adapters[normalized.APIType] ?? adapters["default"];
-		return adapter.upscale(normalized, inputPath, outputPath);
+		return adapter.upscale(normalized, inputPath, outputPath, onProgress);
 	}
 }

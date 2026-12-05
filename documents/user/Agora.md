@@ -184,14 +184,16 @@ The memory prompt and the collection limits are in the Ark settings:
 	"memory": {
 		"model": "default",
 		"prompt": "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
-		"activeLimit": 2,
+		"timeBasedShorts": 200,
+		"timeBasedLongs": 20,
+		"activeCount": 2,
 		"activeEntries": 8,
 		"activeLines": 2,
 		"activeLength": 80,
-		"shortLimit": 80,
-		"longLimit": 8,
-		"chatShortLimit": 20,
-		"chatLongLimit": 2,
+		"currentChatShorts": 10,
+		"currentChatLongs": 2,
+		"topicBasedShorts": 20,
+		"topicBasedLongs": 5,
 		"allowRead": true,
 		"allowWrite": true
 	}

@@ -6,6 +6,13 @@
 
 namespace TaskUtil {
 	const touchDevice = window.matchMedia("(hover: none)").matches;
+	const longPressDelay = 500;
+	const swipeThreshold = 50;
+	// Keep only the decoded full images needed around the preview position.
+	const preloadLimit = 8;
+	const preloadedImages = new Map<string, HTMLImageElement>();
+	const genDataByWrapper = new WeakMap<HTMLElement, GenData>();
+	let suppressPreviewClick = false;
 
 	function addFlexStyle(element: HTMLElement, taskData: GenParam): void {
 		const width = taskData.width || 512;
@@ -28,17 +35,6 @@ namespace TaskUtil {
 		const header = document.createElement("div");
 		header.classList.add("itemHeader");
 		parent.appendChild(header);
-
-		if (genData.imageName) {
-			UIUtil.addViewIcon(header, genData.imageName, event => {
-				if (event.ctrlKey || event.metaKey) {
-					window.open(SDConnector.imageURL(genData.imageName), "_blank");
-				} else {
-					UIUtil.setFullScreen(parent, true);
-				}
-				event.stopPropagation();
-			});
-		}
 
 		UIUtil.addCopyPromptIcon(header, taskData, event => {
 			SDControl.applyParameters({
@@ -151,7 +147,6 @@ namespace TaskUtil {
 		return result;
 	}
 
-	// TODO: It might be worth creating this callback only once.
 	function addClickHandler(target: HTMLElement, taskData: GenParam): void {
 		target.addEventListener("click", event => {
 			SDControl.applyParameters(taskData);
@@ -224,6 +219,7 @@ namespace TaskUtil {
 	export function createImageWrapper(container: HTMLElement, genData: GenData): HTMLElement {
 		const result = createGenericWrapper(container, genData, (movement: Movement) => SDConnector.moveGen(genData.ID, movement), () => SDControl.removeTask(genData.ID));
 		result.classList.add("imageWrapper");
+		genDataByWrapper.set(result, genData);
 
 		const image = document.createElement("img");
 		const fullSource = SDConnector.imageURL(genData.imageName);
@@ -238,6 +234,88 @@ namespace TaskUtil {
 		image.src = thumbnailSource;
 		result.appendChild(image);
 
+		let longPressHandle: any = null;
+		let longPressTriggered = false;
+
+		const cancelLongPress = () => {
+			if (longPressHandle != null) {
+				clearTimeout(longPressHandle);
+				longPressHandle = null;
+			}
+		};
+
+		const startLongPress = () => {
+			if (result.classList.contains("FullScreen")) {
+				return;
+			}
+			cancelLongPress();
+			longPressTriggered = false;
+			longPressHandle = setTimeout(() => {
+				longPressHandle = null;
+				longPressTriggered = true;
+				toggleFullScreen(result);
+			}, longPressDelay);
+		};
+
+		if (touchDevice) {
+			image.addEventListener("touchstart", event => startLongPress(), { passive: true });
+			image.addEventListener("touchmove", event => cancelLongPress(), { passive: true });
+			image.addEventListener("touchend", event => cancelLongPress());
+			image.addEventListener("touchcancel", event => cancelLongPress());
+		}
+
+		let swipeStartX = 0;
+		let swipeStartY = 0;
+		let swiping = false;
+		let swipeTriggered = false;
+
+		if (touchDevice) {
+			image.addEventListener("touchstart", event => {
+				swipeTriggered = false;
+				swiping = false;
+				if (!result.classList.contains("FullScreen")) {
+					return;
+				}
+				if (window.visualViewport && window.visualViewport.scale > 1.05) {
+					return;
+				}
+				if (event.touches.length != 1) {
+					return;
+				}
+				swipeStartX = event.touches[0].clientX;
+				swipeStartY = event.touches[0].clientY;
+				swiping = true;
+			}, { passive: true });
+
+			image.addEventListener("touchmove", event => {
+				if (swiping && event.touches.length != 1) {
+					swiping = false;
+				}
+			}, { passive: true });
+
+			image.addEventListener("touchend", event => {
+				if (!swiping) {
+					return;
+				}
+				swiping = false;
+				const touch = event.changedTouches[0];
+				const dx = touch.clientX - swipeStartX;
+				const dy = touch.clientY - swipeStartY;
+				if (Math.abs(dx) < swipeThreshold || Math.abs(dx) < Math.abs(dy)) {
+					return;
+				}
+				event.preventDefault();
+				swipeTriggered = true;
+				suppressPreviewClick = true;
+				setTimeout(() => suppressPreviewClick = false, 300);
+				navigatePreview(result, dx < 0);
+			});
+
+			image.addEventListener("touchcancel", event => {
+				swiping = false;
+			});
+		}
+
 		const content = document.createElement("div");
 		content.classList.add("itemContent");
 		content.textContent = UIUtil.imageText(genData.genTime / 1000, genData.taskData);
@@ -246,6 +324,19 @@ namespace TaskUtil {
 
 		result.addEventListener("click", event => {
 			event.stopPropagation();
+			if (longPressTriggered) {
+				longPressTriggered = false;
+				return;
+			}
+			if (swipeTriggered) {
+				swipeTriggered = false;
+				suppressPreviewClick = false;
+				return;
+			}
+			if (suppressPreviewClick) {
+				suppressPreviewClick = false;
+				return;
+			}
 			// the curtain closes on any click of itself
 			if (result.classList.contains("FullScreen")) {
 				toggleFullScreen(result);
@@ -276,25 +367,13 @@ namespace TaskUtil {
 		document.addEventListener("keydown", event => {
 			if (result.classList.contains("FullScreen")) {
 				if (event.key == "ArrowLeft") {
-					const prevElement = result.previousElementSibling;
-					if (prevElement) {
-						if (prevElement.classList.contains("imageWrapper")) {
-							UIUtil.setFullScreen(prevElement as HTMLElement, true);
-							UIUtil.setFullScreen(result, false);
-							event.stopImmediatePropagation();
-							event.preventDefault();
-						}
-					}
+					navigatePreview(result, false);
+					event.stopImmediatePropagation();
+					event.preventDefault();
 				} else if (event.key == "ArrowRight") {
-					const nextElement = result.nextElementSibling;
-					if (nextElement) {
-						if (nextElement.classList.contains("imageWrapper")) {
-							UIUtil.setFullScreen(nextElement as HTMLElement, true);
-							UIUtil.setFullScreen(result, false);
-							event.stopImmediatePropagation();
-							event.preventDefault();
-						}
-					}
+					navigatePreview(result, true);
+					event.stopImmediatePropagation();
+					event.preventDefault();
 				}
 			}
 		});
@@ -303,7 +382,104 @@ namespace TaskUtil {
 	}
 
 	function toggleFullScreen(result: HTMLElement): void {
-		UIUtil.setFullScreen(result, result.classList.contains("FullScreen") == false);
+		const full = result.classList.contains("FullScreen") == false;
+		UIUtil.setFullScreen(result, full);
+		if (full) {
+			preloadPreviewNeighbors(result);
+		} else {
+			preloadedImages.clear();
+		}
+	}
+
+	interface PreviewSequence {
+		wrappers: HTMLElement[];
+		singleSelected: boolean;
+	}
+
+	function previewSequence(result: HTMLElement): PreviewSequence {
+		const all: HTMLElement[] = [];
+		const selected: HTMLElement[] = [];
+		const container = result.parentNode as HTMLElement;
+		if (container) {
+			for (const child of container.children) {
+				if (child.classList.contains("imageWrapper")) {
+					all.push(child as HTMLElement);
+					if (child.classList.contains("selected")) {
+						selected.push(child as HTMLElement);
+					}
+				}
+			}
+		}
+		return { wrappers: selected.length > 1 ? selected : all, singleSelected: selected.length == 1 };
+	}
+
+	function navigatePreview(result: HTMLElement, forward: boolean): void {
+		const { wrappers, singleSelected } = previewSequence(result);
+		const index = wrappers.indexOf(result);
+		if (index < 0) {
+			return;
+		}
+		const targetIndex = forward ? index + 1 : index - 1;
+		if (targetIndex < 0 || targetIndex >= wrappers.length) {
+			return;
+		}
+		const target = wrappers[targetIndex];
+		showPreview(result, target);
+		if (singleSelected) {
+			const genData = genDataByWrapper.get(target);
+			if (genData) {
+				SDControl.selectOnly(genData);
+			}
+		}
+	}
+
+	function showPreview(current: HTMLElement, target: HTMLElement): void {
+		UIUtil.setFullScreen(current, false);
+		UIUtil.setFullScreen(target, true);
+		preloadPreviewNeighbors(target);
+	}
+
+	function preloadPreviewNeighbors(result: HTMLElement): void {
+		const { wrappers } = previewSequence(result);
+		const index = wrappers.indexOf(result);
+		if (index < 0) {
+			return;
+		}
+		preloadWrapperImage(result);
+		const prev = wrappers[index - 1];
+		if (prev) {
+			preloadWrapperImage(prev);
+		}
+		const next = wrappers[index + 1];
+		if (next) {
+			preloadWrapperImage(next);
+		}
+	}
+
+	function preloadWrapperImage(wrapper: HTMLElement): void {
+		const image = wrapper.querySelector("img");
+		if (image == null) {
+			return;
+		}
+		const source = image.getAttribute("data-full");
+		if (source == null) {
+			return;
+		}
+		const existing = preloadedImages.get(source);
+		if (existing) {
+			preloadedImages.delete(source);
+			preloadedImages.set(source, existing);
+			return;
+		}
+		const preload = new Image();
+		preload.src = source;
+		preloadedImages.set(source, preload);
+		while (preloadedImages.size > preloadLimit) {
+			for (const key of preloadedImages.keys()) {
+				preloadedImages.delete(key);
+				break;
+			}
+		}
 	}
 
 	function progressOf(genData: GenData): TaskProgress {

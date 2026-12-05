@@ -434,6 +434,50 @@ var ImageMetadataUtil;
         setNumber(result, "targetHeight", data.target_height ?? v2.targetImageHeight ?? data.targetHeight);
         setNumber(result, "negativeOriginalWidth", data.negative_original_width ?? v2.negativeOriginalImageWidth ?? data.negativeOriginalWidth);
         setNumber(result, "negativeOriginalHeight", data.negative_original_height ?? v2.negativeOriginalImageHeight ?? data.negativeOriginalHeight);
+        readJsonLoRAs(result, data.loras);
+        readJsonControls(result, data.controls);
+    }
+    function readJsonLoRAs(result, value) {
+        if (!Array.isArray(value)) {
+            return;
+        }
+        const loras = [];
+        for (const item of value) {
+            if (item == null || typeof item.file != "string" || !item.file.trim()) {
+                continue;
+            }
+            const lora = { file: item.file.trim() };
+            setField(lora, "weight", readNumber(item.weight));
+            loras.push(lora);
+        }
+        if (loras.length) {
+            result.loras = loras;
+        }
+    }
+    function readJsonControls(result, value) {
+        if (!Array.isArray(value)) {
+            return;
+        }
+        const controls = [];
+        for (const item of value) {
+            if (item == null || typeof item.file != "string" || !item.file.trim()) {
+                continue;
+            }
+            const control = { file: item.file.trim() };
+            setField(control, "weight", readNumber(item.weight));
+            setField(control, "controlImportance", readString(item.controlImportance ?? item.control_importance));
+            setField(control, "guidanceStart", readNumber(item.guidanceStart ?? item.guidance_start));
+            setField(control, "guidanceEnd", readNumber(item.guidanceEnd ?? item.guidance_end));
+            setField(control, "noPrompt", readBoolean(item.noPrompt ?? item.no_prompt));
+            setField(control, "downSamplingRate", readNumber(item.downSamplingRate ?? item.down_sampling_rate));
+            setField(control, "globalAveragePooling", readBoolean(item.globalAveragePooling ?? item.global_average_pooling));
+            setField(control, "inputOverride", readString(item.inputOverride ?? item.input_override));
+            setField(control, "targetBlocks", Array.isArray(item.targetBlocks ?? item.target_blocks) ? (item.targetBlocks ?? item.target_blocks) : null);
+            controls.push(control);
+        }
+        if (controls.length) {
+            result.controls = controls;
+        }
     }
     function readParameterText(result, text) {
         const marker = text.match(/(?:Steps:\s*\d+|Sampler:\s*[^,\n]+|Guidance Scale:\s*[\d.]+|CFG scale:\s*[\d.]+|Seed:\s*\d+|Size:\s*\d+\s*[x×]\s*\d+|Model:\s*[^,\n]+|Strength:\s*[\d.]+|Seed Mode:\s*[^,\n]+)/i);
@@ -468,21 +512,103 @@ var ImageMetadataUtil;
             result.width = parseInt(size[1]);
             result.height = parseInt(size[2]);
         }
+        readOrdinalItems(result, parameterPart);
+    }
+    function readOrdinalItems(result, text) {
+        const loras = [];
+        const controls = [];
+        for (const line of text.split("\n")) {
+            const match = line.match(/^\s*(First|Second|Third|\d+\.)\s+(LoRA|Control)\s+(File|Weight):\s*(.*)$/i);
+            if (match == null) {
+                continue;
+            }
+            const index = readOrdinal(match[1]);
+            if (index < 0) {
+                continue;
+            }
+            const isFile = match[3].toLowerCase() == "file";
+            if (match[2].toLowerCase() == "lora") {
+                const lora = loras[index] || (loras[index] = {});
+                if (isFile) {
+                    setField(lora, "file", readString(match[4]));
+                }
+                else {
+                    setField(lora, "weight", readNumber(match[4]));
+                }
+            }
+            else {
+                const control = controls[index] || (controls[index] = {});
+                if (isFile) {
+                    setField(control, "file", readString(match[4]));
+                }
+                else {
+                    setField(control, "weight", readNumber(match[4]));
+                }
+            }
+        }
+        const usedLoRAs = loras.filter(item => item != null && item.file);
+        if (usedLoRAs.length) {
+            result.loras = usedLoRAs;
+        }
+        const usedControls = controls.filter(item => item != null && item.file);
+        if (usedControls.length) {
+            result.controls = usedControls;
+        }
+    }
+    function readOrdinal(text) {
+        switch (text.toLowerCase()) {
+            case "first":
+                return 0;
+            case "second":
+                return 1;
+            case "third":
+                return 2;
+        }
+        const index = parseInt(text);
+        if (!isNaN(index) && index > 0) {
+            return index - 1;
+        }
+        return -1;
     }
     function matchValue(text, pattern) {
         const match = text.match(pattern);
         return match ? match[1] : null;
     }
     function setString(result, key, value) {
-        if (typeof value == "string" && value.trim()) {
-            result[key] = value.trim();
+        const text = readString(value);
+        if (text != null) {
+            result[key] = text;
         }
     }
     function setNumber(result, key, value) {
-        const number = typeof value == "number" ? value : parseFloat(value);
-        if (!isNaN(number)) {
+        const number = readNumber(value);
+        if (number != null) {
             result[key] = number;
         }
+    }
+    function setField(target, key, value) {
+        if (value != null) {
+            target[key] = value;
+        }
+    }
+    function readString(value) {
+        if (typeof value == "string" && value.trim()) {
+            return value.trim();
+        }
+        return null;
+    }
+    function readNumber(value) {
+        const number = typeof value == "number" ? value : parseFloat(value);
+        if (!isNaN(number)) {
+            return number;
+        }
+        return null;
+    }
+    function readBoolean(value) {
+        if (typeof value == "boolean") {
+            return value;
+        }
+        return null;
     }
     function setSize(result, value) {
         if (typeof value == "string") {
@@ -1541,7 +1667,7 @@ var SDConnector;
     SDConnector.getHistory = getHistory;
     async function generate(taskData) {
         const converted = ParamUtil.toDTHGen(taskData);
-        const result = await getResponse("/api/generate", "POST", { ...converted, project: SDConnector.project, sourceImage: taskData.sourceImage, referenceImage: taskData.referenceImage, type: taskData.type, upscaleModel: taskData.upscaleModel, fixColors: taskData.fixColors, fixContrast: taskData.fixContrast, fixRadius: taskData.fixRadius });
+        const result = await getResponse("/api/generate", "POST", { ...converted, project: SDConnector.project, sourceImage: taskData.sourceImage, referenceImage: taskData.referenceImage, type: taskData.type, upscaleModel: taskData.upscaleModel, upscaleScale: taskData.upscaleScale, fixColors: taskData.fixColors, fixContrast: taskData.fixContrast, fixRadius: taskData.fixRadius });
         result.status = result.status || "done";
         result.taskData = ParamUtil.fromDTHGen(result.taskData);
         return result;
@@ -1593,8 +1719,8 @@ var SDConnector;
         return getResponse("/api/presets", "POST", {});
     }
     SDConnector.getPresets = getPresets;
-    async function savePreset(presetName, preset) {
-        return getResponse("/api/presets", "POST", { [presetName]: preset });
+    async function savePreset(group, presetName, preset) {
+        return getResponse("/api/presets", "POST", { [group]: { [presetName]: preset } });
     }
     SDConnector.savePreset = savePreset;
     function imageURL(name) {
@@ -1737,12 +1863,6 @@ Negative Width: ${taskData.negativeWidth}
 Negative Height: ${taskData.negativeHeight}`;
     }
     UIUtil.addApplyResolutionIcon = addApplyResolutionIcon;
-    function addViewIcon(parent, imageName, clickCallback) {
-        const icon = createHeaderIcon(parent, clickCallback, "iconView", "⌕");
-        icon.title = `View Image:
-${imageName.split("?")[0]}`;
-    }
-    UIUtil.addViewIcon = addViewIcon;
     function addIconSpacer(parent) {
         const result = document.createElement("div");
         result.classList.add("iconSpacer");
@@ -1784,6 +1904,12 @@ ${imageName.split("?")[0]}`;
 var TaskUtil;
 (function (TaskUtil) {
     const touchDevice = window.matchMedia("(hover: none)").matches;
+    const longPressDelay = 500;
+    const swipeThreshold = 50;
+    const preloadLimit = 8;
+    const preloadedImages = new Map();
+    const genDataByWrapper = new WeakMap();
+    let suppressPreviewClick = false;
     function addFlexStyle(element, taskData) {
         const width = taskData.width || 512;
         const height = taskData.height || 512;
@@ -1804,17 +1930,6 @@ var TaskUtil;
         const header = document.createElement("div");
         header.classList.add("itemHeader");
         parent.appendChild(header);
-        if (genData.imageName) {
-            UIUtil.addViewIcon(header, genData.imageName, event => {
-                if (event.ctrlKey || event.metaKey) {
-                    window.open(SDConnector.imageURL(genData.imageName), "_blank");
-                }
-                else {
-                    UIUtil.setFullScreen(parent, true);
-                }
-                event.stopPropagation();
-            });
-        }
         UIUtil.addCopyPromptIcon(header, taskData, event => {
             SDControl.applyParameters({
                 positivePrompt: taskData.positivePrompt,
@@ -1981,6 +2096,7 @@ var TaskUtil;
     function createImageWrapper(container, genData) {
         const result = createGenericWrapper(container, genData, (movement) => SDConnector.moveGen(genData.ID, movement), () => SDControl.removeTask(genData.ID));
         result.classList.add("imageWrapper");
+        genDataByWrapper.set(result, genData);
         const image = document.createElement("img");
         const fullSource = SDConnector.imageURL(genData.imageName);
         const thumbnailSource = SDConnector.thumbnailURL(genData.imageName);
@@ -1992,6 +2108,79 @@ var TaskUtil;
         }, { once: true });
         image.src = thumbnailSource;
         result.appendChild(image);
+        let longPressHandle = null;
+        let longPressTriggered = false;
+        const cancelLongPress = () => {
+            if (longPressHandle != null) {
+                clearTimeout(longPressHandle);
+                longPressHandle = null;
+            }
+        };
+        const startLongPress = () => {
+            if (result.classList.contains("FullScreen")) {
+                return;
+            }
+            cancelLongPress();
+            longPressTriggered = false;
+            longPressHandle = setTimeout(() => {
+                longPressHandle = null;
+                longPressTriggered = true;
+                toggleFullScreen(result);
+            }, longPressDelay);
+        };
+        if (touchDevice) {
+            image.addEventListener("touchstart", event => startLongPress(), { passive: true });
+            image.addEventListener("touchmove", event => cancelLongPress(), { passive: true });
+            image.addEventListener("touchend", event => cancelLongPress());
+            image.addEventListener("touchcancel", event => cancelLongPress());
+        }
+        let swipeStartX = 0;
+        let swipeStartY = 0;
+        let swiping = false;
+        let swipeTriggered = false;
+        if (touchDevice) {
+            image.addEventListener("touchstart", event => {
+                swipeTriggered = false;
+                swiping = false;
+                if (!result.classList.contains("FullScreen")) {
+                    return;
+                }
+                if (window.visualViewport && window.visualViewport.scale > 1.05) {
+                    return;
+                }
+                if (event.touches.length != 1) {
+                    return;
+                }
+                swipeStartX = event.touches[0].clientX;
+                swipeStartY = event.touches[0].clientY;
+                swiping = true;
+            }, { passive: true });
+            image.addEventListener("touchmove", event => {
+                if (swiping && event.touches.length != 1) {
+                    swiping = false;
+                }
+            }, { passive: true });
+            image.addEventListener("touchend", event => {
+                if (!swiping) {
+                    return;
+                }
+                swiping = false;
+                const touch = event.changedTouches[0];
+                const dx = touch.clientX - swipeStartX;
+                const dy = touch.clientY - swipeStartY;
+                if (Math.abs(dx) < swipeThreshold || Math.abs(dx) < Math.abs(dy)) {
+                    return;
+                }
+                event.preventDefault();
+                swipeTriggered = true;
+                suppressPreviewClick = true;
+                setTimeout(() => suppressPreviewClick = false, 300);
+                navigatePreview(result, dx < 0);
+            });
+            image.addEventListener("touchcancel", event => {
+                swiping = false;
+            });
+        }
         const content = document.createElement("div");
         content.classList.add("itemContent");
         content.textContent = UIUtil.imageText(genData.genTime / 1000, genData.taskData);
@@ -1999,6 +2188,19 @@ var TaskUtil;
         result.firstChild.appendChild(content);
         result.addEventListener("click", event => {
             event.stopPropagation();
+            if (longPressTriggered) {
+                longPressTriggered = false;
+                return;
+            }
+            if (swipeTriggered) {
+                swipeTriggered = false;
+                suppressPreviewClick = false;
+                return;
+            }
+            if (suppressPreviewClick) {
+                suppressPreviewClick = false;
+                return;
+            }
             if (result.classList.contains("FullScreen")) {
                 toggleFullScreen(result);
                 return;
@@ -2027,26 +2229,14 @@ var TaskUtil;
         document.addEventListener("keydown", event => {
             if (result.classList.contains("FullScreen")) {
                 if (event.key == "ArrowLeft") {
-                    const prevElement = result.previousElementSibling;
-                    if (prevElement) {
-                        if (prevElement.classList.contains("imageWrapper")) {
-                            UIUtil.setFullScreen(prevElement, true);
-                            UIUtil.setFullScreen(result, false);
-                            event.stopImmediatePropagation();
-                            event.preventDefault();
-                        }
-                    }
+                    navigatePreview(result, false);
+                    event.stopImmediatePropagation();
+                    event.preventDefault();
                 }
                 else if (event.key == "ArrowRight") {
-                    const nextElement = result.nextElementSibling;
-                    if (nextElement) {
-                        if (nextElement.classList.contains("imageWrapper")) {
-                            UIUtil.setFullScreen(nextElement, true);
-                            UIUtil.setFullScreen(result, false);
-                            event.stopImmediatePropagation();
-                            event.preventDefault();
-                        }
-                    }
+                    navigatePreview(result, true);
+                    event.stopImmediatePropagation();
+                    event.preventDefault();
                 }
             }
         });
@@ -2054,7 +2244,95 @@ var TaskUtil;
     }
     TaskUtil.createImageWrapper = createImageWrapper;
     function toggleFullScreen(result) {
-        UIUtil.setFullScreen(result, result.classList.contains("FullScreen") == false);
+        const full = result.classList.contains("FullScreen") == false;
+        UIUtil.setFullScreen(result, full);
+        if (full) {
+            preloadPreviewNeighbors(result);
+        }
+        else {
+            preloadedImages.clear();
+        }
+    }
+    function previewSequence(result) {
+        const all = [];
+        const selected = [];
+        const container = result.parentNode;
+        if (container) {
+            for (const child of container.children) {
+                if (child.classList.contains("imageWrapper")) {
+                    all.push(child);
+                    if (child.classList.contains("selected")) {
+                        selected.push(child);
+                    }
+                }
+            }
+        }
+        return { wrappers: selected.length > 1 ? selected : all, singleSelected: selected.length == 1 };
+    }
+    function navigatePreview(result, forward) {
+        const { wrappers, singleSelected } = previewSequence(result);
+        const index = wrappers.indexOf(result);
+        if (index < 0) {
+            return;
+        }
+        const targetIndex = forward ? index + 1 : index - 1;
+        if (targetIndex < 0 || targetIndex >= wrappers.length) {
+            return;
+        }
+        const target = wrappers[targetIndex];
+        showPreview(result, target);
+        if (singleSelected) {
+            const genData = genDataByWrapper.get(target);
+            if (genData) {
+                SDControl.selectOnly(genData);
+            }
+        }
+    }
+    function showPreview(current, target) {
+        UIUtil.setFullScreen(current, false);
+        UIUtil.setFullScreen(target, true);
+        preloadPreviewNeighbors(target);
+    }
+    function preloadPreviewNeighbors(result) {
+        const { wrappers } = previewSequence(result);
+        const index = wrappers.indexOf(result);
+        if (index < 0) {
+            return;
+        }
+        preloadWrapperImage(result);
+        const prev = wrappers[index - 1];
+        if (prev) {
+            preloadWrapperImage(prev);
+        }
+        const next = wrappers[index + 1];
+        if (next) {
+            preloadWrapperImage(next);
+        }
+    }
+    function preloadWrapperImage(wrapper) {
+        const image = wrapper.querySelector("img");
+        if (image == null) {
+            return;
+        }
+        const source = image.getAttribute("data-full");
+        if (source == null) {
+            return;
+        }
+        const existing = preloadedImages.get(source);
+        if (existing) {
+            preloadedImages.delete(source);
+            preloadedImages.set(source, existing);
+            return;
+        }
+        const preload = new Image();
+        preload.src = source;
+        preloadedImages.set(source, preload);
+        while (preloadedImages.size > preloadLimit) {
+            for (const key of preloadedImages.keys()) {
+                preloadedImages.delete(key);
+                break;
+            }
+        }
     }
     function progressOf(genData) {
         return genData.progress || { seconds: 0, percentage: 0 };
@@ -2366,6 +2644,11 @@ var SDControl;
         return !wasOnly;
     }
     SDControl.selectExclusive = selectExclusive;
+    function selectOnly(genData) {
+        applySelection(new Set([genData.ID]));
+        selectionAnchor = genData.ID;
+    }
+    SDControl.selectOnly = selectOnly;
     function selectRange(genData) {
         const IDs = allSelectionIDs();
         const from = IDs.indexOf(selectionAnchor);
@@ -2673,6 +2956,7 @@ var SDControl;
             return;
         }
         polling = true;
+        let finished = false;
         try {
             const states = await SDConnector.getTaskStates(IDs);
             for (const state of states) {
@@ -2684,7 +2968,13 @@ var SDControl;
                     genData.genTime = state.genTime ?? genData.genTime;
                     genData.progress = { seconds: state.seconds, percentage: state.percentage };
                     task.update(genData);
+                    if (state.status == "done" || state.status == "error") {
+                        finished = true;
+                    }
                 }
+            }
+            if (finished) {
+                await pollHistory();
             }
         }
         catch (error) {
@@ -2788,8 +3078,9 @@ var SDControl;
             loadProject(projectList.value);
         });
         upscalerList.addEventListener("change", event => {
-            if (upscalerList.value) {
-                upscaleSelection(upscalerList.value);
+            const option = upscalerList.selectedOptions[0];
+            if (option && option.value) {
+                upscaleSelection(option.value, option.dataset.scale);
             }
         });
         const importInput = document.createElement("input");
@@ -2803,9 +3094,14 @@ var SDControl;
         document.body.addEventListener("drop", event => importDroppedImages(event));
         const savePresetButton = document.getElementById("savePreset");
         savePresetButton.addEventListener("click", event => {
-            const name = window.prompt("preset name");
-            if (name) {
-                savePreset(name);
+            const selected = presetList.value;
+            const currentGroup = selected ? selected.split("/")[0] : "";
+            const group = window.prompt("preset group", currentGroup);
+            if (group) {
+                const name = window.prompt("preset name");
+                if (name) {
+                    savePreset(group, name);
+                }
             }
         });
         presetList.addEventListener("change", event => {
@@ -3008,15 +3304,28 @@ var SDControl;
         }
     }
     function populateUpscalers(upscalers) {
+        upscalerList.innerHTML = "";
         const placeholder = document.createElement("option");
         placeholder.value = "";
         placeholder.textContent = "select";
         upscalerList.appendChild(placeholder);
-        for (const name of upscalers) {
-            const option = document.createElement("option");
-            option.value = name;
-            option.textContent = name;
-            upscalerList.appendChild(option);
+        const scales = [
+            { label: "scale x 1", value: "1" },
+            { label: "scale x 2", value: "2" },
+            { label: "scale x 3", value: "3" },
+            { label: "max upscale", value: "max" }
+        ];
+        for (const scale of scales) {
+            const optgroup = document.createElement("optgroup");
+            optgroup.label = scale.label;
+            for (const name of upscalers) {
+                const option = document.createElement("option");
+                option.value = name;
+                option.textContent = name;
+                option.dataset.scale = scale.value;
+                optgroup.appendChild(option);
+            }
+            upscalerList.appendChild(optgroup);
         }
     }
     async function loadPresets() {
@@ -3035,24 +3344,30 @@ var SDControl;
         placeholder.value = "";
         placeholder.textContent = "select";
         presetList.appendChild(placeholder);
-        for (const name in presets) {
-            presetsByName.set(name, presets[name]);
-            const option = document.createElement("option");
-            option.value = name;
-            option.textContent = name;
-            presetList.appendChild(option);
+        for (const group in presets) {
+            const optgroup = document.createElement("optgroup");
+            optgroup.label = group;
+            const entries = presets[group];
+            for (const name in entries) {
+                presetsByName.set(`${group}/${name}`, entries[name]);
+                const option = document.createElement("option");
+                option.value = `${group}/${name}`;
+                option.textContent = name;
+                optgroup.appendChild(option);
+            }
+            presetList.appendChild(optgroup);
         }
     }
-    async function savePreset(presetName) {
+    async function savePreset(group, presetName) {
         try {
-            populatePresets(await SDConnector.savePreset(presetName, createTaskData()));
+            populatePresets(await SDConnector.savePreset(group, presetName, createTaskData()));
         }
         catch (error) {
             console.warn("Unable to save preset.");
             console.trace(error);
         }
     }
-    async function upscaleSelection(model) {
+    async function upscaleSelection(model, scale) {
         const options = createTaskData();
         for (const ID of selectedIDs) {
             const genData = genDataByID.get(ID);
@@ -3060,6 +3375,7 @@ var SDControl;
                 const taskData = { ...genData.taskData, type: "upscale", fixColors: options.fixColors, fixContrast: options.fixContrast, fixRadius: options.fixRadius };
                 taskData.sourceImage = `${SDConnector.project}/${genData.imageName.split("?")[0]}`;
                 taskData.upscaleModel = model;
+                taskData.upscaleScale = scale;
                 await submitTask(taskData);
             }
         }

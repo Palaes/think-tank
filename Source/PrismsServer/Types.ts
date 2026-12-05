@@ -63,7 +63,7 @@ interface SettingsData {
 	models?: { [category: string]: { [name: string]: string } };
 	LoRAs?: { [category: string]: { [name: string]: string } };
 	samplers?: { [category: string]: { [name: string]: string } };
-	presets?: { [name: string]: any };
+	presets?: { [group: string]: { [name: string]: any } };
 }
 
 type RequestConverter = (project: string, requestBody: string) => string | Promise<string>;

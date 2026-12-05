@@ -3,6 +3,24 @@
 // node-specific APIs. Compressed PNG text chunks need an inflater, which the
 // server passes in, the web UI can only read uncompressed chunks.
 
+interface ExtractedImageLoRA {
+	file?: string;
+	weight?: number;
+}
+
+interface ExtractedImageControl {
+	file?: string;
+	weight?: number;
+	controlImportance?: string;
+	guidanceStart?: number;
+	guidanceEnd?: number;
+	noPrompt?: boolean;
+	downSamplingRate?: number;
+	globalAveragePooling?: boolean;
+	inputOverride?: string;
+	targetBlocks?: any[];
+}
+
 interface ExtractedImageMetadata {
 	positivePrompt?: string;
 	negativePrompt?: string;
@@ -11,6 +29,8 @@ interface ExtractedImageMetadata {
 	sampler?: string;
 	guidanceScale?: number;
 	model?: string;
+	loras?: ExtractedImageLoRA[];
+	controls?: ExtractedImageControl[];
 	width?: number;
 	height?: number;
 	strength?: number;
@@ -478,6 +498,52 @@ namespace ImageMetadataUtil {
 		setNumber(result, "targetHeight", data.target_height ?? v2.targetImageHeight ?? data.targetHeight);
 		setNumber(result, "negativeOriginalWidth", data.negative_original_width ?? v2.negativeOriginalImageWidth ?? data.negativeOriginalWidth);
 		setNumber(result, "negativeOriginalHeight", data.negative_original_height ?? v2.negativeOriginalImageHeight ?? data.negativeOriginalHeight);
+		readJsonLoRAs(result, data.loras);
+		readJsonControls(result, data.controls);
+	}
+
+	function readJsonLoRAs(result: ExtractedImageMetadata, value: any): void {
+		if (!Array.isArray(value)) {
+			return;
+		}
+		const loras: ExtractedImageLoRA[] = [];
+		for (const item of value) {
+			if (item == null || typeof item.file != "string" || !item.file.trim()) {
+				continue;
+			}
+			const lora: ExtractedImageLoRA = { file: item.file.trim() };
+			setField(lora, "weight", readNumber(item.weight));
+			loras.push(lora);
+		}
+		if (loras.length) {
+			result.loras = loras;
+		}
+	}
+
+	function readJsonControls(result: ExtractedImageMetadata, value: any): void {
+		if (!Array.isArray(value)) {
+			return;
+		}
+		const controls: ExtractedImageControl[] = [];
+		for (const item of value) {
+			if (item == null || typeof item.file != "string" || !item.file.trim()) {
+				continue;
+			}
+			const control: ExtractedImageControl = { file: item.file.trim() };
+			setField(control, "weight", readNumber(item.weight));
+			setField(control, "controlImportance", readString(item.controlImportance ?? item.control_importance));
+			setField(control, "guidanceStart", readNumber(item.guidanceStart ?? item.guidance_start));
+			setField(control, "guidanceEnd", readNumber(item.guidanceEnd ?? item.guidance_end));
+			setField(control, "noPrompt", readBoolean(item.noPrompt ?? item.no_prompt));
+			setField(control, "downSamplingRate", readNumber(item.downSamplingRate ?? item.down_sampling_rate));
+			setField(control, "globalAveragePooling", readBoolean(item.globalAveragePooling ?? item.global_average_pooling));
+			setField(control, "inputOverride", readString(item.inputOverride ?? item.input_override));
+			setField(control, "targetBlocks", Array.isArray(item.targetBlocks ?? item.target_blocks) ? (item.targetBlocks ?? item.target_blocks) : null);
+			controls.push(control);
+		}
+		if (controls.length) {
+			result.controls = controls;
+		}
 	}
 
 	function readParameterText(result: ExtractedImageMetadata, text: string): void {
@@ -513,6 +579,63 @@ namespace ImageMetadataUtil {
 			result.width = parseInt(size[1]);
 			result.height = parseInt(size[2]);
 		}
+		readOrdinalItems(result, parameterPart);
+	}
+
+	// Our own parameters block lists each LoRA and control with an ordinal.
+	function readOrdinalItems(result: ExtractedImageMetadata, text: string): void {
+		const loras: ExtractedImageLoRA[] = [];
+		const controls: ExtractedImageControl[] = [];
+		for (const line of text.split("\n")) {
+			const match = line.match(/^\s*(First|Second|Third|\d+\.)\s+(LoRA|Control)\s+(File|Weight):\s*(.*)$/i);
+			if (match == null) {
+				continue;
+			}
+			const index = readOrdinal(match[1]);
+			if (index < 0) {
+				continue;
+			}
+			const isFile = match[3].toLowerCase() == "file";
+			if (match[2].toLowerCase() == "lora") {
+				const lora = loras[index] || (loras[index] = {});
+				if (isFile) {
+					setField(lora, "file", readString(match[4]));
+				} else {
+					setField(lora, "weight", readNumber(match[4]));
+				}
+			} else {
+				const control = controls[index] || (controls[index] = {});
+				if (isFile) {
+					setField(control, "file", readString(match[4]));
+				} else {
+					setField(control, "weight", readNumber(match[4]));
+				}
+			}
+		}
+		const usedLoRAs = loras.filter(item => item != null && item.file);
+		if (usedLoRAs.length) {
+			result.loras = usedLoRAs;
+		}
+		const usedControls = controls.filter(item => item != null && item.file);
+		if (usedControls.length) {
+			result.controls = usedControls;
+		}
+	}
+
+	function readOrdinal(text: string): number {
+		switch (text.toLowerCase()) {
+			case "first":
+				return 0;
+			case "second":
+				return 1;
+			case "third":
+				return 2;
+		}
+		const index = parseInt(text);
+		if (!isNaN(index) && index > 0) {
+			return index - 1;
+		}
+		return -1;
 	}
 
 	function matchValue(text: string, pattern: RegExp): string {
@@ -521,16 +644,45 @@ namespace ImageMetadataUtil {
 	}
 
 	function setString(result: ExtractedImageMetadata, key: string, value: any): void {
-		if (typeof value == "string" && value.trim()) {
-			result[key] = value.trim();
+		const text = readString(value);
+		if (text != null) {
+			result[key] = text;
 		}
 	}
 
 	function setNumber(result: ExtractedImageMetadata, key: string, value: any): void {
-		const number = typeof value == "number" ? value : parseFloat(value);
-		if (!isNaN(number)) {
+		const number = readNumber(value);
+		if (number != null) {
 			result[key] = number;
 		}
+	}
+
+	function setField(target: any, key: string, value: any): void {
+		if (value != null) {
+			target[key] = value;
+		}
+	}
+
+	function readString(value: any): string {
+		if (typeof value == "string" && value.trim()) {
+			return value.trim();
+		}
+		return null;
+	}
+
+	function readNumber(value: any): number {
+		const number = typeof value == "number" ? value : parseFloat(value);
+		if (!isNaN(number)) {
+			return number;
+		}
+		return null;
+	}
+
+	function readBoolean(value: any): boolean {
+		if (typeof value == "boolean") {
+			return value;
+		}
+		return null;
 	}
 
 	function setSize(result: ExtractedImageMetadata, value: any): void {

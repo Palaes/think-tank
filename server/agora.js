@@ -2517,20 +2517,26 @@ var TopicMatcher;
     for (const word of stopWordList) {
         stopWords[word] = true;
     }
-    const ageExponent = 3;
-    const ageHalfDays = 3;
-    const ageCoeff = 0.8;
-    const topicExponent = 0.2;
-    const topicCoeff = 1;
-    const noiseExponent = 5;
-    const noiseCoeff = 1;
-    const weightCoeff = 0.5;
+    const defaultScoreProfile = {
+        wAge: 8,
+        eAge: 2,
+        oAge: 0.3,
+        cAge: 0.6,
+        oWeight: 0.2,
+        cWeight: 0.6,
+        eTopic: 0.2,
+        oTopic: 0.2,
+        cTopic: 0.6,
+        eRand: 5,
+        oRand: 0.4,
+        cRand: 0.2
+    };
     const referenceEntries = 8;
     function scorePair(text1, text2) {
         return scoreTerms(toTerms(text1), toTerms(text2));
     }
     TopicMatcher.scorePair = scorePair;
-    function scoreMemories(reference, entries, now = Date.now()) {
+    function scoreMemories(reference, entries, now = Date.now(), profile = defaultScoreProfile) {
         let minWeight = Infinity;
         let maxWeight = -Infinity;
         for (const entry of entries) {
@@ -2544,11 +2550,94 @@ var TopicMatcher;
         }
         const result = [];
         for (const entry of entries) {
-            result.push(scoreMemory(entry, reference, minWeight, maxWeight, now));
+            result.push(scoreMemory(entry, reference, minWeight, maxWeight, now, profile));
         }
         return result;
     }
     TopicMatcher.scoreMemories = scoreMemories;
+    function selectRecent(entries, longCount, shortCount) {
+        const ranked = [...entries].sort((a, b) => b.end - a.end);
+        const longCap = Math.max(0, longCount);
+        const expanded = ranked.slice(0, longCap);
+        const shorts = ranked.slice(longCap, longCap + Math.max(0, shortCount));
+        expanded.sort((a, b) => a.end - b.end);
+        shorts.sort((a, b) => a.end - b.end);
+        return { shorts, expanded };
+    }
+    TopicMatcher.selectRecent = selectRecent;
+    TopicMatcher.timeProfile = {
+        wAge: 8,
+        eAge: 2,
+        oAge: 0.3,
+        cAge: 0.6,
+        oWeight: 0.2,
+        cWeight: 0.6,
+        eTopic: 0.2,
+        oTopic: 0.5,
+        cTopic: 0,
+        eRand: 5,
+        oRand: 0.5,
+        cRand: 0
+    };
+    TopicMatcher.topicProfile = {
+        wAge: 8,
+        eAge: 2,
+        oAge: 0.4,
+        cAge: 0.2,
+        oWeight: 0.4,
+        cWeight: 0.2,
+        eTopic: 0.2,
+        oTopic: 0.2,
+        cTopic: 0.6,
+        eRand: 1,
+        oRand: 0.4,
+        cRand: 0.2
+    };
+    function selectByProfile(activeContext, entries, profile, longCount, shortCount, longMinScore, shortMinScore, now = Date.now()) {
+        const reference = contextReference(activeContext);
+        const scores = [];
+        for (const entry of entries) {
+            scores.push(scoreEntry(entry, reference, profile, now));
+        }
+        return pickByScores(entries, scores, longCount, shortCount, longMinScore, shortMinScore);
+    }
+    TopicMatcher.selectByProfile = selectByProfile;
+    function pickByScores(entries, scores, longCount, shortCount, longMinScore, shortMinScore) {
+        const longOrder = [];
+        for (let i = 0; i < entries.length; ++i) {
+            if (scores[i] >= longMinScore) {
+                longOrder.push(i);
+            }
+        }
+        longOrder.sort((a, b) => scores[b] - scores[a]);
+        const longPicks = longOrder.slice(0, Math.max(0, longCount));
+        const expanded = longPicks.map((index) => entries[index]);
+        const used = new Set(longPicks);
+        const shortOrder = [];
+        for (let i = 0; i < entries.length; ++i) {
+            if (used.has(i) == false && scores[i] >= shortMinScore) {
+                shortOrder.push(i);
+            }
+        }
+        shortOrder.sort((a, b) => scores[b] - scores[a]);
+        const shorts = shortOrder.slice(0, Math.max(0, shortCount)).map((index) => entries[index]);
+        expanded.sort((a, b) => a.end - b.end);
+        shorts.sort((a, b) => a.end - b.end);
+        return { shorts, expanded };
+    }
+    function scoreEntry(entry, reference, profile, now) {
+        const days = Math.max(0, now - entry.end) / 86400000;
+        const age = 1 / (1 + Math.pow(days / profile.wAge, profile.eAge));
+        const weight = Math.min(1, Math.max(0, (entry.weight ?? 5) / 9));
+        const ageScore = profile.oAge + profile.cAge * age;
+        const weightScore = profile.oWeight + profile.cWeight * weight;
+        const topicScore = profile.cTopic ? profile.oTopic + profile.cTopic * Math.pow(scorePair(reference, entry.short ?? ""), profile.eTopic) : profile.oTopic;
+        const randScore = profile.cRand ? profile.oRand + profile.cRand * Math.pow(Math.random(), profile.eRand) : profile.oRand;
+        return pmix(pmix(ageScore, weightScore), pmix(randScore, topicScore));
+    }
+    function pmix(a, b) {
+        return 2 * a * b / (1 + (1 - 2 * a) * (1 - 2 * b));
+    }
     function selectMemories(reference, entries, time, expandedThreshold, expandedMin, expandedMax, shortThreshold, shortMin, shortMax) {
         const scores = scoreMemories(reference, entries, time);
         const ranked = [];
@@ -2573,14 +2662,17 @@ var TopicMatcher;
     }
     TopicMatcher.selectMemories = selectMemories;
     function selectMemoriesFor(activeContext, memories, shortMax = 300, longMax = 30) {
+        return selectMemories(contextReference(activeContext), memories, Date.now(), 0.9, 10, longMax, 0.5, 100, shortMax);
+    }
+    TopicMatcher.selectMemoriesFor = selectMemoriesFor;
+    function contextReference(activeContext) {
         const parts = [];
         const first = Math.max(0, activeContext.length - referenceEntries);
         for (let i = first; i < activeContext.length; ++i) {
             parts.push(ContextUtil.entryToText(activeContext[i], ContextUtil.minimalTemplate));
         }
-        return selectMemories(parts.join("\n"), memories, Date.now(), 0.9, 10, longMax, 0.5, 100, shortMax);
+        return parts.join("\n");
     }
-    TopicMatcher.selectMemoriesFor = selectMemoriesFor;
     function toTerms(text) {
         const result = {};
         const words = (text ?? "").toLowerCase().match(/[a-z0-9']+/g) ?? [];
@@ -2595,16 +2687,16 @@ var TopicMatcher;
         }
         return result;
     }
-    function scoreMemory(entry, reference, minWeight, maxWeight, now) {
-        const noisePenalty = 1 - noiseCoeff * Math.pow(Math.random(), noiseExponent);
-        const weightPenalty = 1 - weightCoeff * normalizeWeight(entry.weight ?? 5, minWeight, maxWeight);
-        const agePenalty = 1 - ageCoeff * scoreAge(entry, now);
-        const topicPenalty = 1 - topicCoeff * Math.pow(scorePair(reference, entry.short ?? ""), topicExponent);
+    function scoreMemory(entry, reference, minWeight, maxWeight, now, profile) {
+        const noisePenalty = 1 - profile.cRand * Math.pow(Math.random(), profile.eRand);
+        const weightPenalty = 1 - profile.cWeight * normalizeWeight(entry.weight ?? 5, minWeight, maxWeight);
+        const agePenalty = 1 - profile.cAge * scoreAge(entry, now, profile);
+        const topicPenalty = 1 - profile.cTopic * Math.pow(scorePair(reference, entry.short ?? ""), profile.eTopic);
         return 1 - noisePenalty * weightPenalty * agePenalty * topicPenalty;
     }
-    function scoreAge(entry, now) {
+    function scoreAge(entry, now, profile) {
         const days = Math.max(0, now - entry.end) / 86400000;
-        return 1 / (1 + Math.pow(days / ageHalfDays, ageExponent));
+        return 1 / (1 + Math.pow(days / profile.wAge, profile.eAge));
     }
     function normalizeWeight(weight, minWeight, maxWeight) {
         if (maxWeight == minWeight) {
@@ -2664,17 +2756,23 @@ var TopicMatcher;
 var MemoryUtil;
 (function (MemoryUtil) {
     const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
+    const timeLongFloor = 0.6;
+    const timeShortFloor = 0.2;
+    const topicLongScoreFloor = 0.5;
+    const topicShortScoreFloor = 0.3;
     MemoryUtil.defaultSettings = {
         model: "default",
         prompt: "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
-        shortLimit: 80,
-        longLimit: 8,
-        chatShortLimit: 20,
-        chatLongLimit: 2,
-        activeLimit: 2,
+        timeBasedShorts: 200,
+        timeBasedLongs: 20,
+        activeCount: 2,
         activeEntries: 8,
         activeLines: 2,
         activeLength: 80,
+        currentChatShorts: 10,
+        currentChatLongs: 5,
+        topicBasedShorts: 10,
+        topicBasedLongs: 5,
         allowRead: true,
         allowWrite: true
     };
@@ -2852,12 +2950,10 @@ var MemoryUtil;
                 names.set(entry, name);
             }
         }
-        const activeNames = [];
-        const activeContents = {};
         const activeTemplate = { ...ContextUtil.minimalTemplate, lineCount: params.memory.activeLines, lineLength: params.memory.activeLength };
-        const activeCount = Math.max(0, Math.floor(params.memory.activeLimit));
-        const recent = activeCount ? actives.slice(-activeCount) : [];
-        for (const name of recent) {
+        const activeCount = Math.max(0, Math.floor(params.memory.activeCount));
+        const activeLines = [];
+        for (const name of activeCount ? actives.slice(-activeCount) : []) {
             const entry = memory[name];
             const sourceContext = await ContextUtil.loadActive(entry.source);
             const content = ContextUtil.contextToText(sourceContext ?? [], activeTemplate, params.memory.activeEntries);
@@ -2867,66 +2963,42 @@ var MemoryUtil;
                 }
             }
             else {
-                activeNames.push(name);
-                activeContents[name] = content;
-            }
-        }
-        const chatShortLimit = Math.max(0, Math.floor(params.memory.chatShortLimit));
-        const chatLongLimit = Math.max(0, Math.floor(params.memory.chatLongLimit));
-        const otherShortLimit = Math.max(0, params.memory.shortLimit - chatShortLimit);
-        const otherLongLimit = Math.max(0, params.memory.longLimit - chatLongLimit);
-        const chatSelection = TopicMatcher.selectMemoriesFor(context, chatEntries, chatShortLimit, chatLongLimit);
-        const chatSelected = new Set([...chatSelection.shorts, ...chatSelection.expanded]);
-        const otherPool = [...otherEntries];
-        for (const entry of chatEntries) {
-            if (chatSelected.has(entry) == false) {
-                otherPool.push(entry);
-            }
-        }
-        const otherSelection = TopicMatcher.selectMemoriesFor(context, otherPool, otherShortLimit, otherLongLimit);
-        const otherShorts = [];
-        const otherExpanded = [];
-        const chatShorts = [...chatSelection.shorts];
-        const chatExpanded = [...chatSelection.expanded];
-        for (const entry of otherSelection.shorts) {
-            if (entry.source == params.chatID) {
-                chatShorts.push(entry);
-            }
-            else {
-                otherShorts.push(entry);
-            }
-        }
-        for (const entry of otherSelection.expanded) {
-            if (entry.source == params.chatID) {
-                chatExpanded.push(entry);
-            }
-            else {
-                otherExpanded.push(entry);
-            }
-        }
-        const activeLines = [];
-        if (useActives) {
-            for (const name of activeNames) {
-                const entry = memory[name];
-                const content = activeContents[name];
                 activeLines.push(`Active memory from ${entry.source}:\n\n${content}\n`);
             }
         }
-        const otherLines = await buildMemoryLines(params.process.arkName, { shorts: otherShorts, expanded: otherExpanded }, names, activeLines);
-        const chatLines = await buildMemoryLines(params.process.arkName, { shorts: chatShorts, expanded: chatExpanded }, names, []);
+        const chatLongs = Math.max(0, Math.floor(params.memory.currentChatLongs));
+        const chatShorts = Math.max(0, Math.floor(params.memory.currentChatShorts));
+        const chatSelection = TopicMatcher.selectRecent(chatEntries, chatLongs, chatShorts);
+        const timeLongs = Math.max(0, Math.floor(params.memory.timeBasedLongs) - chatSelection.expanded.length);
+        const timeShorts = Math.max(0, Math.floor(params.memory.timeBasedShorts) - chatSelection.shorts.length);
+        const topicLongs = Math.max(0, Math.floor(params.memory.topicBasedLongs));
+        const topicShorts = Math.max(0, Math.floor(params.memory.topicBasedShorts));
+        const timeSelection = TopicMatcher.selectByProfile(context, otherEntries, TopicMatcher.timeProfile, timeLongs, timeShorts, timeLongFloor, timeShortFloor);
+        const timeSelected = new Set([...timeSelection.shorts, ...timeSelection.expanded]);
+        const chatSelected = new Set([...chatSelection.shorts, ...chatSelection.expanded]);
+        const topicPool = [];
+        for (const entry of otherEntries) {
+            if (timeSelected.has(entry) == false) {
+                topicPool.push(entry);
+            }
+        }
+        for (const entry of chatEntries) {
+            if (chatSelected.has(entry) == false) {
+                topicPool.push(entry);
+            }
+        }
+        const topicSelection = TopicMatcher.selectByProfile(context, topicPool, TopicMatcher.topicProfile, topicLongs, topicShorts, topicLongScoreFloor, topicShortScoreFloor);
         const lines = [];
-        if (otherLines.length && chatLines.length) {
-            lines.push("Memories from other chats:\n");
-            lines.push(...otherLines);
-            lines.push("Memories from this chat:\n");
-            lines.push(...chatLines);
+        appendShorts(lines, "Older memories:\n", timeSelection.shorts);
+        await appendLongs(lines, "Recent memories:\n", timeSelection.expanded, params.process.arkName, names);
+        if (useActives && activeLines.length) {
+            lines.push("Latest from other chats:\n");
+            lines.push(...activeLines);
         }
-        else if (otherLines.length) {
-            lines.push(...otherLines);
-        }
-        else {
-            lines.push(...chatLines);
-        }
+        appendShorts(lines, "Older memories from this chat:\n", chatSelection.shorts);
+        await appendLongs(lines, "Recent memories from this chat:\n", chatSelection.expanded, params.process.arkName, names);
+        appendShorts(lines, "Loosely related memories:\n", topicSelection.shorts);
+        await appendLongs(lines, "Closely related memories:\n", topicSelection.expanded, params.process.arkName, names);
         return lines.join("\n").trim();
     }
     MemoryUtil.loadMemories = loadMemories;
@@ -2952,16 +3024,23 @@ var MemoryUtil;
         return result;
     }
     MemoryUtil.loadShortMemories = loadShortMemories;
-    async function buildMemoryLines(arkName, selection, names, activeLines) {
-        const lines = [];
-        if (selection.shorts.length) {
-            for (const entry of selection.shorts) {
-                const date = DateUtil.toLocalDate(entry.start);
-                lines.push(`${date} – ${entry.short}`);
-            }
-            lines.push("");
+    function appendShorts(lines, header, entries) {
+        if (entries.length == 0) {
+            return;
         }
-        for (const entry of selection.expanded) {
+        lines.push(header);
+        for (const entry of entries) {
+            const date = DateUtil.toLocalDate(entry.start);
+            lines.push(`${date} – ${entry.short}`);
+        }
+        lines.push("");
+    }
+    async function appendLongs(lines, header, entries, arkName, names) {
+        if (entries.length == 0) {
+            return;
+        }
+        lines.push(header);
+        for (const entry of entries) {
             const name = names.get(entry);
             const start = DateUtil.toLocalFull(entry.start);
             const end = DateUtil.toLocalFull(entry.end);
@@ -2969,8 +3048,6 @@ var MemoryUtil;
             const content = await FileUtil.readTextLocked(path) ?? "";
             lines.push(`Memory from ${entry.source} at ${start} to ${end}:\n\n${content}\n`);
         }
-        lines.push(...activeLines);
-        return lines;
     }
     async function addMemoryEntry(arkName, name, content, entry) {
         const memoriesPath = NodeUtil.getPath(arksPath, arkName, "Memories");

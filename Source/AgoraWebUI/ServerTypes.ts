@@ -86,14 +86,16 @@ interface SettingsGenerate {
 interface SettingsMemory {
 	model?: string;
 	prompt?: string;
-	shortLimit?: number;
-	longLimit?: number;
-	chatShortLimit?: number;
-	chatLongLimit?: number;
-	activeLimit?: number;
+	timeBasedShorts?: number;
+	timeBasedLongs?: number;
+	activeCount?: number;
 	activeEntries?: number;
 	activeLines?: number;
 	activeLength?: number;
+	currentChatShorts?: number;
+	currentChatLongs?: number;
+	topicBasedShorts?: number;
+	topicBasedLongs?: number;
 	allowRead?: boolean;
 	allowWrite?: boolean;
 }
