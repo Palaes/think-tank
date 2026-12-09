@@ -156,6 +156,7 @@ The main commands are:
 | `/defaults` | reset the parameters to the defaults |
 | `/reset` | reset the parameters to the values on page load |
 | `/empty` | clear the positive and negative prompt |
+| `/preset` | apply a stored preset by `group/name` |
 | `/model` | choose the base model |
 | `/refinerModel` | choose the refiner |
 | `/lora` | set a LoRA slot, index, file and weight |
@@ -218,6 +219,8 @@ Imported images keep the generation parameters that Draw Things wrote into them,
 - `paste parameters` reads that JSON back into the UI.
 - `assign params` writes the current UI parameters onto the selected history entries, so the history matches the parameters you want to keep.
 - `save preset` stores the current UI parameters under a name. Loading a preset applies it again.
+
+`/preset group/name` applies a stored preset to the current block and the blocks after it. It changes the generation parameters, but it does not replace the block's prompt text and does not change the seed. Use `/seed` for the seed. As with the other catalogues, spaces, colons and plus signs in the group or preset name become dashes in the command, so group `my group` and preset `soft light` are `/preset my-group/soft-light`. The dropdown still shows the original names.
 
 With one image selected, `assign params` also takes the prompt and seed from the UI. With several images selected, it keeps each image's own prompt and seed and replaces only the remaining parameters.
 

@@ -3441,6 +3441,7 @@ let modelCatalogue;
 let loraCatalogue;
 let controlCatalogue;
 let samplerCatalogue;
+let presetCatalogue;
 const seedModeCatalogue = new IntCatalogue("seed mode", {
     legacy: "Legacy",
     torch: "Torch CPU Compatible",
@@ -3515,6 +3516,20 @@ class SDCommandEngine extends BaseCommandEngine {
         this.handleEmpty = (parameters) => {
             this.positive = "";
             this.negative = "";
+        };
+        this.handlePreset = (parameters) => {
+            const key = parameters.nextString();
+            const preset = presetCatalogue.get(key);
+            if (preset == null) {
+                throw `No such preset: ${key}`;
+            }
+            const values = { ...preset };
+            delete values.combinedPrompt;
+            delete values.positivePrompt;
+            delete values.negativePrompt;
+            delete values.batchCount;
+            delete values.seed;
+            ParamUtil.overrideGen(this.current, values);
         };
         this.handleLoRA = (parameters) => {
             const index = parameters.nextInt();
@@ -3598,6 +3613,7 @@ class SDCommandEngine extends BaseCommandEngine {
             defaults: this.handleDefaults,
             reset: this.handleReset,
             empty: this.handleEmpty,
+            preset: this.handlePreset,
             model: this.createStandardHandler("model", modelCatalogue, undefined),
             refinerModel: this.createStandardHandler("refinerModel", modelCatalogue, undefined),
             lora: this.handleLoRA,
@@ -4310,13 +4326,14 @@ function readSettings() {
         }
     }
 }
-function createCatalogue(name, categories, CatalogueType) {
+function createCatalogue(name, categories, CatalogueType, deepPath = false) {
     const map = { disabled: null };
     if (categories) {
-        const values = Object.values(categories);
-        for (const category of values) {
+        for (const categoryName in categories) {
+            const category = categories[categoryName];
             for (const key in category) {
-                map[key.replace(/[\s:+]+/g, '-')] = category[key];
+                const path = deepPath ? `${categoryName}/${key}` : key;
+                map[path.replace(/[\s:+]+/g, '-')] = category[key];
             }
         }
     }
@@ -4328,6 +4345,7 @@ function createGenerationEngine() {
     loraCatalogue = createCatalogue('LoRAs', settings.LoRAs, CKPTCatalogue);
     controlCatalogue = createCatalogue('controls', settings.controls, CKPTCatalogue);
     samplerCatalogue = createCatalogue('samplers', settings.samplers, SimpleCatalogue);
+    presetCatalogue = createCatalogue('preset', settings.presets, SimpleCatalogue, true);
     return { engine: new SDCommandEngine(), preprocessor: new STDPreprocessor() };
 }
 function substituteSource(input, source) {

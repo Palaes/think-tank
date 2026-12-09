@@ -1,8 +1,7 @@
 /// <reference path="../PrismsLibrary/ImageMetadata.ts" />
-/// <reference path="SDCommandEngine.ts" />
+/// <reference path="../PrismsLibrary/CommonUtil.ts" />
 /// <reference path="SDConnector.ts" />
 /// <reference path="GenTask.ts" />
-/// <reference path="Catalogue.ts" />
 
 namespace SDControl {
 	let inputs;
@@ -197,13 +196,23 @@ namespace SDControl {
 		const taskData = createTaskData();
 		const input = cleanString(taskData.combinedPrompt);
 		delete taskData.combinedPrompt;
-		let result: GenParam = null;
-		commandEngine.init(taskData, submitted => result = submitted);
-		commandEngine.handleBlock(input);
-		return result || taskData;
+		const positive: string[] = [];
+		const negative: string[] = [];
+		for (const line of input.split(/\n+/)) {
+			const text = line.trim();
+			if (text == "") {
+				continue;
+			}
+			if (text.startsWith("-")) {
+				negative.push(text.substring(1).trim());
+			} else {
+				positive.push(text);
+			}
+		}
+		taskData.positivePrompt = positive.join("\n");
+		taskData.negativePrompt = negative.join("\n");
+		return taskData;
 	}
-
-	let commandEngine: SDCommandEngine;
 
 	interface SourceInfo {
 		path: string;
@@ -915,11 +924,6 @@ namespace SDControl {
 			addGroupsTo(settings.samplers, document.getElementById("sampler"));
 			const combinedArea = document.getElementById("combined") as HTMLTextAreaElement;
 			combinedArea.rows = settings.combinedLines;
-			modelCatalogue = createCatalogue("models", settings.models, CKPTCatalogue);
-			loraCatalogue = createCatalogue("LoRAs", settings.LoRAs, CKPTCatalogue);
-			controlCatalogue = createCatalogue("controls", settings.controls, CKPTCatalogue);
-			samplerCatalogue = createCatalogue("samplers", settings.samplers, SimpleCatalogue);
-			commandEngine = new SDCommandEngine();
 		} catch (error) {
 			console.warn("Unable to load settings.");
 			console.trace(error);
@@ -999,20 +1003,6 @@ namespace SDControl {
 
 	function selectCurrentProject(): void {
 		projectList.value = SDConnector.project;
-	}
-
-	function createCatalogue(name: string, categories: any, CatalogueType: any): any {
-		const map = { disabled: null };
-		if (categories) {
-			categories = Object.values(categories);
-			for (const category of categories) {
-				for (const key in category) {
-					const dashed = key.replace(/[\s:+]+/g, "-");
-					map[dashed] = category[key];
-				}
-			}
-		}
-		return new CatalogueType(name, map);
 	}
 
 	async function loadProjects() {

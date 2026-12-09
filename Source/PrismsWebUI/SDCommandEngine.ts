@@ -56,6 +56,7 @@ class SDCommandEngine extends BaseCommandEngine {
 			defaults: this.handleDefaults,
 			reset: this.handleReset,
 			empty: this.handleEmpty,
+			preset: this.handlePreset,
 			model: this.createStandardHandler(
 				"model", modelCatalogue, undefined
 			),
@@ -123,6 +124,21 @@ class SDCommandEngine extends BaseCommandEngine {
 	private handleEmpty = (parameters: ParameterList) => {
 		this.positive = "";
 		this.negative = "";
+	};
+
+	private handlePreset = (parameters: ParameterList) => {
+		const key = parameters.nextString();
+		const preset = presetCatalogue.get(key);
+		if (preset == null) {
+			throw `No such preset: ${key}`;
+		}
+		const values = { ...preset };
+		delete values.combinedPrompt;
+		delete values.positivePrompt;
+		delete values.negativePrompt;
+		delete values.batchCount;
+		delete values.seed;
+		ParamUtil.overrideGen(this.current, values);
 	};
 
 	private handleLoRA = (parameters: ParameterList) => {

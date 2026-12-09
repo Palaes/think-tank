@@ -4,6 +4,7 @@ let modelCatalogue: CKPTCatalogue;
 let loraCatalogue: CKPTCatalogue;
 let controlCatalogue: CKPTCatalogue;
 let samplerCatalogue: SimpleCatalogue;
+let presetCatalogue: SimpleCatalogue;
 
 const seedModeCatalogue = new IntCatalogue("seed mode", {
 	legacy: "Legacy",

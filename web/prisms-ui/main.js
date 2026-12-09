@@ -822,132 +822,6 @@ var ImageMetadataUtil;
         return result;
     }
 })(ImageMetadataUtil || (ImageMetadataUtil = {}));
-class ParameterList {
-    constructor(parameters) {
-        this.parameters = parameters.filter(Boolean);
-        this.count = 0;
-    }
-    nextString(fallBack = undefined) {
-        if (this.parameters.length) {
-            ++this.count;
-            return this.parameters.shift();
-        }
-        if (fallBack === undefined) {
-            throw `String parameter at ${this.count} is missing.`;
-        }
-        return fallBack;
-    }
-    nextFloat(fallBack = undefined) {
-        if (this.parameters.length) {
-            ++this.count;
-            const result = parseFloat(this.parameters.shift());
-            if (isNaN(result)) {
-                throw `Parameter at ${this.count} is not a number.`;
-            }
-            return result;
-        }
-        if (fallBack === undefined) {
-            throw `Number parameter at ${this.count} is missing.`;
-        }
-        return fallBack;
-    }
-    nextInt(fallBack = undefined) {
-        if (this.parameters.length) {
-            ++this.count;
-            const result = parseInt(this.parameters.shift());
-            if (isNaN(result)) {
-                throw `Parameter at ${this.count} is not an integer.`;
-            }
-            return result;
-        }
-        if (fallBack === undefined) {
-            throw `Integer parameter at ${this.count} is missing.`;
-        }
-        return fallBack;
-    }
-    nextBool(fallBack = undefined) {
-        if (this.parameters.length) {
-            ++this.count;
-            switch (this.parameters.shift()) {
-                case "false":
-                case "no":
-                case "0":
-                    return false;
-                case "true":
-                case "yes":
-                case "1":
-                    return true;
-                default:
-                    throw `Parameter at ${this.count} is not a boolean.`;
-            }
-        }
-        if (fallBack === undefined) {
-            throw `Boolean parameter at ${this.count} is missing.`;
-        }
-        return fallBack;
-    }
-    checkEmpty(name) {
-        if (this.parameters.length) {
-            throw `Too many arguments for ${name} command.`;
-        }
-    }
-}
-class BaseCommandEngine {
-    handleBlock(block) {
-        if (block) {
-            for (const line of block.split(/\n+/)) {
-                this.handleLine(line.trim());
-            }
-        }
-        this.handleEnd();
-    }
-    handleLine(line) {
-        if (line.startsWith("//")) {
-            console.log(line.substring(2).trim());
-        }
-        else if (line.startsWith("/")) {
-            try {
-                this.handleCommand(line.substring(1).trim());
-            }
-            catch (message) {
-                if (message == "ABORT") {
-                    throw "ABORT";
-                }
-                console.log(`Error at line: ${line}`);
-                console.log(`Error message: ${message}`);
-            }
-        }
-        else if (line.startsWith("-")) {
-            line = line.substring(1).trim();
-            if (line) {
-                this.handleNegative(this.cleanLine(line));
-            }
-        }
-        else if (line) {
-            this.handlePositive(this.cleanLine(line));
-        }
-    }
-    handleCommand(line) {
-        const parts = line.split(/\s*[:\s]\s*/);
-        const name = parts[0];
-        if (name in this.commands) {
-            const parameters = new ParameterList(parts.slice(1));
-            this.commands[name](parameters);
-            parameters.checkEmpty(name);
-        }
-        else {
-            throw "No such command.";
-        }
-    }
-    cleanLine(line) {
-        return line
-            .replace(/\s+/g, " ")
-            .replace(/\s\./g, ".")
-            .replace(/\.+/g, ".")
-            .replace(/\s,/g, ",")
-            .replace(/,+/g, ",");
-    }
-}
 function prettyFormat(object) {
     return JSON.stringify(object, null, "\t");
 }
@@ -1007,6 +881,9 @@ function formatIndex(index, digits = 1) {
     }
     return result;
 }
+const ENCODING = "utf-8";
+const CTTEXT = { "Content-Type": "text/plain" };
+const CTJSON = { "Content-Type": "application/json" };
 const defaultGenParam = {
     positivePrompt: "",
     negativePrompt: "",
@@ -1040,249 +917,6 @@ const defaultGenParam = {
     negativeWidth: 768,
     negativeHeight: 512
 };
-class SimpleCatalogue {
-    constructor(name, map) {
-        this.name = name;
-        this.map = map;
-    }
-    get(key) {
-        if (key in this.map) {
-            return this.map[key];
-        }
-        return this.handle(key);
-    }
-    handle(value) {
-        throw `No such ${this.name} registered in catalogue: ${value}`;
-    }
-}
-class CKPTCatalogue extends SimpleCatalogue {
-    handle(value) {
-        if (value.endsWith(".ckpt")) {
-            return value;
-        }
-        throw `No such ${this.name} registered in catalogue (nor is it a ckpt name): ${value}`;
-    }
-}
-class IntCatalogue extends SimpleCatalogue {
-    handle(value) {
-        const result = parseInt(value);
-        if (isNaN(result)) {
-            throw `No such ${this.name} registered in catalogue (nor is it an integer): ${value}`;
-        }
-        return result;
-    }
-}
-let modelCatalogue;
-let loraCatalogue;
-let controlCatalogue;
-let samplerCatalogue;
-const seedModeCatalogue = new IntCatalogue("seed mode", {
-    legacy: "Legacy",
-    torch: "Torch CPU Compatible",
-    default: "Scale Alike",
-    nvidia: "NVIDIA GPU Compatible"
-});
-class SDCommandEngine extends BaseCommandEngine {
-    constructor() {
-        super();
-        this.handleDefaults = (parameters) => {
-            ParamUtil.overrideGen(this.current, defaultGenParam);
-        };
-        this.handleReset = (parameters) => {
-            ParamUtil.overrideGen(this.current, this.initial);
-        };
-        this.handleEmpty = (parameters) => {
-            this.positive = "";
-            this.negative = "";
-        };
-        this.handleLoRA = (parameters) => {
-            const index = parameters.nextInt();
-            if (index < 1) {
-                throw "LoRA indexing should start from 1.";
-            }
-            this.current.loras[index - 1] = {
-                file: loraCatalogue.get(parameters.nextString()),
-                weight: parameters.nextFloat(1)
-            };
-        };
-        this.handleControl = (parameters) => {
-            const index = parameters.nextInt();
-            if (index < 1) {
-                throw "Control indexing should start from 1.";
-            }
-            this.current.controls[index - 1] = {
-                file: controlCatalogue.get(parameters.nextString()),
-                weight: parameters.nextFloat(1),
-                priority: parameters.nextString("balanced"),
-                start: parameters.nextFloat(0),
-                end: parameters.nextFloat(1)
-            };
-        };
-        this.handleSeed = (parameters) => {
-            this.current.seed = parameters.nextInt(XSRandom.next(this.current.seed));
-        };
-        this.handleSize = (parameters) => {
-            this.current.width = parameters.nextInt();
-            this.current.height = parameters.nextInt();
-        };
-        this.handleAspect = (parameters) => {
-            this.matchAspect(this.current, parameters.nextString());
-        };
-        this.handleGenerate = (parameters) => {
-            if (typeof this.negative == "string") {
-                this.current.negativePrompt = this.negative;
-                this.negative = null;
-            }
-            if (typeof this.positive == "string") {
-                this.current.positivePrompt = this.positive;
-                this.positive = null;
-            }
-            this.handler(ParamUtil.duplicateSDGen(this.current));
-        };
-        this.commands = {
-            ...this.buildAPIMap(),
-            ...this.buildCustomMap()
-        };
-    }
-    init(taskData, handler) {
-        this.initial = ParamUtil.duplicateSDGen(taskData);
-        this.current = ParamUtil.duplicateSDGen(taskData);
-        this.positive = taskData.positivePrompt;
-        this.negative = taskData.negativePrompt;
-        this.handler = handler;
-    }
-    getSeed() {
-        return this.current.seed;
-    }
-    buildAPIMap() {
-        const result = {};
-        for (const key in defaultGenParam) {
-            switch (typeof defaultGenParam[key]) {
-                case "string":
-                    result[key] = (parameters) => this.current[key] = parameters.nextString();
-                    break;
-                case "number":
-                    result[key] = (parameters) => this.current[key] = parameters.nextFloat();
-                    break;
-                case "boolean":
-                    result[key] = (parameters) => this.current[key] = parameters.nextBool();
-                    break;
-            }
-        }
-        return result;
-    }
-    buildCustomMap() {
-        return {
-            generate: this.handleGenerate,
-            defaults: this.handleDefaults,
-            reset: this.handleReset,
-            empty: this.handleEmpty,
-            model: this.createStandardHandler("model", modelCatalogue, undefined),
-            refinerModel: this.createStandardHandler("refinerModel", modelCatalogue, undefined),
-            lora: this.handleLoRA,
-            control: this.handleControl,
-            sampler: this.createStandardHandler("sampler", samplerCatalogue, undefined),
-            seed: this.handleSeed,
-            seedMode: this.createStandardHandler("seedMode", seedModeCatalogue, undefined),
-            size: this.handleSize,
-            aspect: this.handleAspect,
-            enableHiRes: this.createStandardHandler("hiRes", "const", true),
-            setHiRes: this.createStandardHandler("hiRes", "const", true, "hiResWidth", "int", undefined, "hiResHeight", "int", undefined, "hiResStrength", "float", undefined),
-            disableHiRes: this.createStandardHandler("hiRes", "const", false)
-        };
-    }
-    createStandardHandler(...targets) {
-        return (parameterList) => {
-            let i = 0;
-            while (i < targets.length) {
-                const key = targets[i++];
-                const type = targets[i++];
-                const fallback = targets[i++];
-                if (type instanceof SimpleCatalogue) {
-                    this.current[key] = type.get(parameterList.nextString(fallback));
-                }
-                else if (type == "const") {
-                    this.current[key] = fallback;
-                }
-                else if (type == "string") {
-                    this.current[key] = parameterList.nextString(fallback);
-                }
-                else if (type == "float") {
-                    this.current[key] = parameterList.nextFloat(fallback);
-                }
-                else if (type == "int") {
-                    this.current[key] = parameterList.nextInt(fallback);
-                }
-                else {
-                    this.current[key] = fallback;
-                }
-            }
-        };
-    }
-    swapHorizontal(target, widthKey, heightKey) {
-        const width = target[widthKey];
-        const height = target[heightKey];
-        target[widthKey] = Math.max(width, height);
-        target[heightKey] = Math.min(width, height);
-    }
-    swapVertical(target, widthKey, heightKey) {
-        const width = target[widthKey];
-        const height = target[heightKey];
-        target[widthKey] = Math.min(width, height);
-        target[heightKey] = Math.max(width, height);
-    }
-    matchAspect(target, aspect) {
-        if (aspect == "horizontal") {
-            this.swapHorizontal(target, "width", "height");
-            this.swapHorizontal(target, "hiResWidth", "hiResHeight");
-            this.swapHorizontal(target, "originalWidth", "originalHeight");
-            this.swapHorizontal(target, "targetWidth", "targetHeight");
-            this.swapHorizontal(target, "negativeWidth", "negativeHeight");
-        }
-        else if (aspect == "vertical") {
-            this.swapVertical(target, "width", "height");
-            this.swapVertical(target, "hiResWidth", "hiResHeight");
-            this.swapVertical(target, "originalWidth", "originalHeight");
-            this.swapVertical(target, "targetWidth", "targetHeight");
-            this.swapVertical(target, "negativeWidth", "negativeHeight");
-        }
-        else {
-            throw "Aspect should be horizontal or vertical.";
-        }
-    }
-    handlePositive(line) {
-        if (this.positive) {
-            this.positive += "\n";
-            this.positive += line;
-        }
-        else {
-            this.positive = line;
-        }
-    }
-    handleNegative(line) {
-        if (this.negative) {
-            this.negative += "\n";
-            this.negative += line;
-        }
-        else {
-            this.negative = line;
-        }
-    }
-    handleEnd() {
-        if (typeof this.negative == "string") {
-            this.current.negativePrompt = this.negative;
-            this.negative = null;
-        }
-        if (this.positive) {
-            this.current.positivePrompt = this.positive;
-            this.positive = null;
-            this.handler(ParamUtil.duplicateSDGen(this.current));
-        }
-    }
-}
-const ENCODING = "utf-8";
-const CTTEXT = { "Content-Type": "text/plain" };
-const CTJSON = { "Content-Type": "application/json" };
 const defaultDTHGenParam = {
     prompt: "",
     negative_prompt: "",
@@ -2536,12 +2170,24 @@ var SDControl;
         const taskData = createTaskData();
         const input = cleanString(taskData.combinedPrompt);
         delete taskData.combinedPrompt;
-        let result = null;
-        commandEngine.init(taskData, submitted => result = submitted);
-        commandEngine.handleBlock(input);
-        return result || taskData;
+        const positive = [];
+        const negative = [];
+        for (const line of input.split(/\n+/)) {
+            const text = line.trim();
+            if (text == "") {
+                continue;
+            }
+            if (text.startsWith("-")) {
+                negative.push(text.substring(1).trim());
+            }
+            else {
+                positive.push(text);
+            }
+        }
+        taskData.positivePrompt = positive.join("\n");
+        taskData.negativePrompt = negative.join("\n");
+        return taskData;
     }
-    let commandEngine;
     async function addAll(randomize) {
         const taskData = createTaskData();
         const batchCount = readBatchCount();
@@ -3210,11 +2856,6 @@ var SDControl;
             addGroupsTo(settings.samplers, document.getElementById("sampler"));
             const combinedArea = document.getElementById("combined");
             combinedArea.rows = settings.combinedLines;
-            modelCatalogue = createCatalogue("models", settings.models, CKPTCatalogue);
-            loraCatalogue = createCatalogue("LoRAs", settings.LoRAs, CKPTCatalogue);
-            controlCatalogue = createCatalogue("controls", settings.controls, CKPTCatalogue);
-            samplerCatalogue = createCatalogue("samplers", settings.samplers, SimpleCatalogue);
-            commandEngine = new SDCommandEngine();
         }
         catch (error) {
             console.warn("Unable to load settings.");
@@ -3283,19 +2924,6 @@ var SDControl;
     }
     function selectCurrentProject() {
         projectList.value = SDConnector.project;
-    }
-    function createCatalogue(name, categories, CatalogueType) {
-        const map = { disabled: null };
-        if (categories) {
-            categories = Object.values(categories);
-            for (const category of categories) {
-                for (const key in category) {
-                    const dashed = key.replace(/[\s:+]+/g, "-");
-                    map[dashed] = category[key];
-                }
-            }
-        }
-        return new CatalogueType(name, map);
     }
     async function loadProjects() {
         try {

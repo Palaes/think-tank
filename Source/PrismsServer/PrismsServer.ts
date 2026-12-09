@@ -484,13 +484,14 @@ function readSettings(): any {
 }
 
 // Flatten the settings categories into the lookup map the command engine uses.
-function createCatalogue(name: string, categories: any, CatalogueType: any): any {
+function createCatalogue(name: string, categories: any, CatalogueType: any, deepPath = false): any {
 	const map: any = { disabled: null };
 	if (categories) {
-		const values: any[] = Object.values(categories);
-		for (const category of values) {
+		for (const categoryName in categories) {
+			const category = categories[categoryName];
 			for (const key in category) {
-				map[key.replace(/[\s:+]+/g, '-')] = category[key];
+				const path = deepPath ? `${categoryName}/${key}` : key;
+				map[path.replace(/[\s:+]+/g, '-')] = category[key];
 			}
 		}
 	}
@@ -503,6 +504,7 @@ function createGenerationEngine(): { engine: SDCommandEngine, preprocessor: STDP
 	loraCatalogue = createCatalogue('LoRAs', settings.LoRAs, CKPTCatalogue);
 	controlCatalogue = createCatalogue('controls', settings.controls, CKPTCatalogue);
 	samplerCatalogue = createCatalogue('samplers', settings.samplers, SimpleCatalogue);
+	presetCatalogue = createCatalogue('preset', settings.presets, SimpleCatalogue, true);
 	return { engine: new SDCommandEngine(), preprocessor: new STDPreprocessor() };
 }
 
