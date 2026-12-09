@@ -1,3 +1,11 @@
+- cache-aware memory management
+	- most memories should be deterministic
+		- weight and time based
+	- only a small amount selected by topic
+		- relevance and a quick decision inference
+		- do not update on every turn either
+	- For KV cache stability
+
 # Current – Valid
 
 - Redistribute realesrgan-ncnn-vulkan?

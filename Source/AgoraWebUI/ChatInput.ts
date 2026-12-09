@@ -69,16 +69,6 @@ class ChatInput {
 		if (TextEditor.isChord(event)) {
 			return;
 		}
-		if (event.key == "ArrowUp" && (event.ctrlKey || event.metaKey)) {
-			event.preventDefault();
-			this.onEditLast();
-			return;
-		}
-		if (event.key == "ArrowDown" && (event.ctrlKey || event.metaKey)) {
-			event.preventDefault();
-			this.onTryAgain();
-			return;
-		}
 		if (event.key == "Enter" && (event.ctrlKey || event.metaKey)) {
 			event.preventDefault();
 			this.onSend();

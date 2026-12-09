@@ -74,7 +74,7 @@ namespace SDControl {
 	const seedInput: any = document.getElementById("currentSeed");
 
 	function applyNextSeed(): void {
-		seedInput.value = XSRandom.next(parseInt(seedInput.value));
+		seedInput.value = Math.floor(Math.random() * 0xFFFFFFFE) + 1;
 	}
 
 	const widthInput: any = document.getElementById("width");
@@ -153,6 +153,9 @@ namespace SDControl {
 		for (const input of inputs) {
 			let target = taskData;
 			let key = input.getAttribute("SDTarget");
+			if (key == "batchCount") {
+				continue;
+			}
 			const parts = key.split("/");
 			key = parts.pop();
 			for (const part of parts) {
@@ -180,6 +183,15 @@ namespace SDControl {
 		return taskData;
 	}
 
+	function readBatchCount(): number {
+		for (const input of inputs) {
+			if (input.getAttribute("SDTarget") == "batchCount") {
+				return Math.max(1, parseInt(input.value) || 1);
+			}
+		}
+		return 1;
+	}
+
 	// The parameters in the UI, with the combined prompt split into its parts.
 	function collectTaskData(): GenParam {
 		const taskData = createTaskData();
@@ -203,14 +215,15 @@ namespace SDControl {
 
 	async function addAll(randomize: boolean): Promise<void> {
 		const taskData = createTaskData();
+		const batchCount = readBatchCount();
 		const input = cleanString(taskData.combinedPrompt);
 		delete taskData.combinedPrompt;
 		const sources = collectSources();
 		try {
-			const result = await SDConnector.generateTasks(taskData, input, sources);
+			const result = await SDConnector.generateTasks(taskData, input, sources, batchCount);
 			renderGenerated(result.entries);
 			if (randomize) {
-				applyParameters({ seed: result.seed });
+				applyNextSeed();
 			}
 		} catch (error) {
 			console.warn("Unable to submit generation.");

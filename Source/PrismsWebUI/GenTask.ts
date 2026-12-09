@@ -79,7 +79,6 @@ namespace TaskUtil {
 				combinedPrompt: undefined,
 				positivePrompt: undefined,
 				negativePrompt: undefined,
-				batchCount: undefined,
 				seed: undefined,
 				// the resolution has its own icon
 				width: undefined,

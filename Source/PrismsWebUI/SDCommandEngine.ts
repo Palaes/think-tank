@@ -28,6 +28,10 @@ class SDCommandEngine extends BaseCommandEngine {
 		this.handler = handler;
 	}
 
+	public getSeed(): number {
+		return this.current.seed;
+	}
+
 	private buildAPIMap(): CommandMap {
 		const result = {};
 		for (const key in defaultGenParam) {

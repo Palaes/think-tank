@@ -22,5 +22,5 @@ const THUMBNAIL_SUFFIX = '-small.jpg';
 
 // Model paths
 const DRAWTHINGS_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
-const ESRGAN_TOOL = SettingsUtil.getLocation("/ThinkTank/Prisms/Tools/realesrgan-ncnn-vulkan");
+const ESRGAN_TOOL = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/Tools/realesrgan-ncnn-vulkan");
 const ESRGAN_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/RealESRGAN");

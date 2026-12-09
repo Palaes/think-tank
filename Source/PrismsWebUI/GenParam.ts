@@ -18,7 +18,6 @@ interface GenParam {
 	combinedPrompt?: string;
 	positivePrompt?: string;
 	negativePrompt?: string;
-	batchCount?: number;
 	seed?: number;
 	// models
 	model?: string;
@@ -68,7 +67,6 @@ const defaultGenParam: GenParam = {
 	// generation
 	positivePrompt: "",
 	negativePrompt: "",
-	batchCount: 1,
 	// models
 	refinerModel: null,
 	refinerStart: 0.5,

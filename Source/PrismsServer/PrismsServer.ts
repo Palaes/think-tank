@@ -540,20 +540,30 @@ function splitGenerationBlocks(input: string): string[] {
 	return result;
 }
 
-function advanceSeed(seed: number, count: number): number {
-	for (let i = 0; i < count; ++i) {
+// The first image of a job keeps the command seed. The rest walk a separate
+// seed chain, so batch images cannot collide with the /seed sequence.
+function batchSeed(head: number, index: number): number {
+	if (index == 0) {
+		return head;
+	}
+	let seed = (head ^ 0x9E3779B9) >>> 0;
+	for (let i = 1; i < index; ++i) {
 		seed = XSRandom.next(seed);
 	}
 	return seed;
 }
 
-function unrollGeneration(result: GenParam[], engine: SDCommandEngine, preprocessor: STDPreprocessor, taskData: GenParam, input: string, seed: number): number {
-	const count = Math.max(1, Math.floor(taskData.batchCount || 1));
-	taskData.seed = seed;
-	taskData.batchCount = count;
+function unrollGeneration(result: GenParam[], engine: SDCommandEngine, preprocessor: STDPreprocessor, taskData: GenParam, input: string, commandSeed: number, batchCount: number): number {
+	taskData.seed = commandSeed;
 	const tasks: GenParam[] = [];
-	engine.init(taskData, submitted => tasks.push(submitted));
-	preprocessor.init(seed, block => engine.handleBlock(block));
+	engine.init(taskData, submitted => {
+		const head = submitted.seed;
+		for (let index = 0; index < batchCount; ++index) {
+			const task = ParamUtil.duplicateSDGen(submitted);
+			task.seed = batchSeed(head, index);
+			tasks.push(task);
+		}
+	});
 	for (const block of splitGenerationBlocks(input)) {
 		preprocessor.handleBlock(block);
 	}
@@ -564,18 +574,19 @@ function unrollGeneration(result: GenParam[], engine: SDCommandEngine, preproces
 		}
 		result.push(task);
 	}
-	return advanceSeed(seed, count);
+	return engine.getSeed();
 }
 
-// Expand the selection, the dynamic prompt, and the batch count into the
-// catalogue entries the queue will run, in submission order.
-function unrollGenerations(baseData: GenParam, input: string, sources: TaskSource[]): { tasks: GenParam[], seed: number } {
+// Expand the selection and the dynamic prompt into the catalogue entries the
+// queue will run. Every submitted job becomes batchCount entries.
+function unrollGenerations(baseData: GenParam, input: string, sources: TaskSource[], batchCount: number): { tasks: GenParam[], seed: number } {
 	const result: GenParam[] = [];
 	if (sources.length == 0) {
 		sources.push(null);
 	}
 	const { engine, preprocessor } = createGenerationEngine();
-	let seed = baseData.seed;
+	preprocessor.init(XSRandom.next(baseData.seed), block => engine.handleBlock(block));
+	let commandSeed = baseData.seed;
 	for (const source of sources) {
 		const taskData = ParamUtil.duplicateSDGen(baseData);
 		if (source) {
@@ -584,9 +595,9 @@ function unrollGenerations(baseData: GenParam, input: string, sources: TaskSourc
 		} else {
 			taskData.strength = 1;
 		}
-		seed = unrollGeneration(result, engine, preprocessor, taskData, substituteSource(input, source), seed);
+		commandSeed = unrollGeneration(result, engine, preprocessor, taskData, substituteSource(input, source), commandSeed, batchCount);
 	}
-	return { tasks: result, seed };
+	return { tasks: result, seed: commandSeed };
 }
 
 // The server stores the flattened Draw Things parameters plus the job type.
@@ -602,11 +613,11 @@ function toServerTask(task: GenParam): TaskData {
 	return result;
 }
 
-// One history entry per task, the batch is unrolled when its results arrive.
+// One history entry and one job per image.
 async function enqueueTasks(project: string, tasks: TaskData[]): Promise<ServerGenData[]> {
 	for (const task of tasks) {
 		normalizeControlRange(task);
-		task.batch_count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
+		task.batch_count = 1;
 	}
 	const entries = await appendGens(project, tasks);
 	const jobs: GenJob[] = [];
@@ -785,7 +796,7 @@ async function finalizeImage(project: string, ID: number, outputPath: string, im
 	await saveThumbnail(project, formatImageFileName(ID));
 
 	const genTime = Date.now() - startTime;
-	const resultTaskData: TaskData = { ...taskData, batch_count: 1 };
+	const resultTaskData: TaskData = { ...taskData };
 	const extractedSeed = imageBase64 ? extractSeedFromImage(imageBase64) : null;
 	if (extractedSeed !== null) {
 		resultTaskData.seed = extractedSeed;
@@ -808,11 +819,10 @@ async function generateSpecialImage(project: string, ID: number, taskData: TaskD
 	return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
 }
 
-async function generateBatchImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
+async function generateImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
 	const startTime = Date.now();
 	const settings = getGenerationSettings();
-	const count = Math.max(1, Math.floor(Number(taskData.batch_count) || 1));
-	const outputPath = getImageFilePath(project, IDs[0]);
+	const outputPath = getImageFilePath(project, ID);
 	const params: ImageGenParams = {
 		...DTHTTPAdapter.convertFrom(taskData),
 		APIType: resolveAPIType(settings.mode),
@@ -822,30 +832,15 @@ async function generateBatchImages(project: string, IDs: number[], taskData: Tas
 		modelsFolder: settings.modelsFolder,
 		inputMode: taskData.sourceImage ? 'path' : 'raw',
 		inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
-		batchCount: count
+		batchCount: 1
 	};
 	console.log(`Generating via ${params.APIType}...`);
 	const images = await ImageGenService.generate(params, outputPath, signal, onProgress) ?? [];
 	if (images.length == 0 || signal?.aborted) {
 		return [];
 	}
-	const resultIDs = [ IDs[0] ];
-	if (images.length > 1) {
-		const extras: TaskData[] = [];
-		for (let i = 1; i < images.length; ++i) {
-			extras.push({ ...taskData, batch_count: 1 });
-		}
-		for (const entry of await appendGens(project, extras)) {
-			resultIDs.push(entry.ID);
-		}
-	}
-	const result: Partial<ServerGenData>[] = [];
-	for (let i = 0; i < images.length; ++i) {
-		const path = getImageFilePath(project, resultIDs[i]);
-		await NodeUtil.writeFilePromise(path, Buffer.from(images[i], "base64"));
-		result.push(await finalizeImage(project, resultIDs[i], path, images[i], taskData, startTime));
-	}
-	return result;
+	await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+	return [ await finalizeImage(project, ID, outputPath, images[0], taskData, startTime) ];
 }
 
 async function generateImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
@@ -856,7 +851,7 @@ async function generateImages(project: string, IDs: number[], taskData: TaskData
 		}
 		return result;
 	}
-	return await generateBatchImages(project, IDs, taskData, signal, onProgress);
+	return await generateImage(project, IDs[0], taskData, signal, onProgress);
 }
 
 async function executeJob(job: GenJob): Promise<void> {
@@ -1034,7 +1029,8 @@ async function handleBatchedGenerate(requestData: any): Promise<any> {
 	const input = cleanString(requestData.combinedPrompt ?? baseData.combinedPrompt ?? '');
 	delete baseData.combinedPrompt;
 	const sources: TaskSource[] = requestData.sources || [];
-	const unrolled = unrollGenerations(baseData, input, sources);
+	const batchCount = Math.max(1, Math.floor(Number(requestData.batchCount) || 1));
+	const unrolled = unrollGenerations(baseData, input, sources, batchCount);
 	const entries = await enqueueTasks(project, unrolled.tasks.map(toServerTask));
 	executeQueue().catch(error => console.error('Queue execution failed:', error));
 	return { entries, seed: unrolled.seed };

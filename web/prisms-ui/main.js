@@ -1010,7 +1010,6 @@ function formatIndex(index, digits = 1) {
 const defaultGenParam = {
     positivePrompt: "",
     negativePrompt: "",
-    batchCount: 1,
     refinerModel: null,
     refinerStart: 0.5,
     loras: [],
@@ -1151,6 +1150,9 @@ class SDCommandEngine extends BaseCommandEngine {
         this.positive = taskData.positivePrompt;
         this.negative = taskData.negativePrompt;
         this.handler = handler;
+    }
+    getSeed() {
+        return this.current.seed;
     }
     buildAPIMap() {
         const result = {};
@@ -1493,7 +1495,6 @@ var ParamUtil;
         }
         result.prompt = param.positivePrompt;
         result.negative_prompt = param.negativePrompt;
-        result.batch_count = param.batchCount;
         return result;
     }
     ParamUtil.toDTHGen = toDTHGen;
@@ -1673,8 +1674,8 @@ var SDConnector;
         return result;
     }
     SDConnector.generate = generate;
-    async function generateTasks(taskData, combinedPrompt, sources) {
-        const result = await getResponse("/api/generate", "POST", { project: SDConnector.project, taskData, combinedPrompt, sources });
+    async function generateTasks(taskData, combinedPrompt, sources, batchCount) {
+        const result = await getResponse("/api/generate", "POST", { project: SDConnector.project, taskData, combinedPrompt, sources, batchCount });
         for (const entry of result.entries) {
             entry.status = entry.status || "pending";
             entry.taskData = ParamUtil.fromDTHGen(entry.taskData);
@@ -1970,7 +1971,6 @@ var TaskUtil;
                 combinedPrompt: undefined,
                 positivePrompt: undefined,
                 negativePrompt: undefined,
-                batchCount: undefined,
                 seed: undefined,
                 width: undefined,
                 height: undefined,
@@ -2429,7 +2429,7 @@ var SDControl;
     }
     const seedInput = document.getElementById("currentSeed");
     function applyNextSeed() {
-        seedInput.value = XSRandom.next(parseInt(seedInput.value));
+        seedInput.value = Math.floor(Math.random() * 0xFFFFFFFE) + 1;
     }
     const widthInput = document.getElementById("width");
     const heightInput = document.getElementById("height");
@@ -2495,6 +2495,9 @@ var SDControl;
         for (const input of inputs) {
             let target = taskData;
             let key = input.getAttribute("SDTarget");
+            if (key == "batchCount") {
+                continue;
+            }
             const parts = key.split("/");
             key = parts.pop();
             for (const part of parts) {
@@ -2521,6 +2524,14 @@ var SDControl;
         }
         return taskData;
     }
+    function readBatchCount() {
+        for (const input of inputs) {
+            if (input.getAttribute("SDTarget") == "batchCount") {
+                return Math.max(1, parseInt(input.value) || 1);
+            }
+        }
+        return 1;
+    }
     function collectTaskData() {
         const taskData = createTaskData();
         const input = cleanString(taskData.combinedPrompt);
@@ -2533,14 +2544,15 @@ var SDControl;
     let commandEngine;
     async function addAll(randomize) {
         const taskData = createTaskData();
+        const batchCount = readBatchCount();
         const input = cleanString(taskData.combinedPrompt);
         delete taskData.combinedPrompt;
         const sources = collectSources();
         try {
-            const result = await SDConnector.generateTasks(taskData, input, sources);
+            const result = await SDConnector.generateTasks(taskData, input, sources, batchCount);
             renderGenerated(result.entries);
             if (randomize) {
-                applyParameters({ seed: result.seed });
+                applyNextSeed();
             }
         }
         catch (error) {

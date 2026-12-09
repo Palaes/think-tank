@@ -169,7 +169,7 @@ The main commands are:
 | `/setHiRes` | set hi-res width, height and strength |
 | `/disableHiRes` | turn hi-res fix off |
 
-Every scalar generation parameter also has a command with the same name, for example `/steps:`, `/CFG:`, `/shift:`, `/SSS:`, `/strength:`, `/batchCount:`, `/width:` and `/height:`.
+Every scalar generation parameter also has a command with the same name, for example `/steps:`, `/CFG:`, `/shift:`, `/SSS:`, `/strength:`, `/width:` and `/height:`.
 
 A generation runs when a block contains positive text. `/generate` forces one even when the block has none.
 
@@ -180,7 +180,7 @@ A generation runs when a block contains positive text. `/generate` forces one ev
 3. Write the combined prompt.
 4. Press `generate`.
 
-The number of images depends on `batchCount` and on how many combinations the wildcards produce. `batchCount` is sent to Draw Things once per task, so the model is loaded once and the results arrive together. Each result becomes its own history entry with its own seed, and the queue runs the tasks in order.
+The count setting multiplies every generation into that many queue entries, and the wildcards add their own combinations. The first image keeps the generation's command seed; the later images advance from a separate batch seed chain. Every image becomes its own history entry, and the queue runs the tasks in order, so the model is loaded for each image.
 
 If images are selected, they are used as sources. The prompt may refer to `{@source-prompt}` and `{@source-negative}`. The aspect of each source is matched automatically.
 

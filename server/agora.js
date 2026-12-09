@@ -707,7 +707,7 @@ var TTSService;
         APIType: "ollama",
         APIHost: "http://localhost:11434/v1/audio/speech",
         APIKey: "ollama",
-        model: "phonon",
+        model: "phonon:40m-en",
         voice: "Zoey"
     };
     async function synthesize(params, input, response) {

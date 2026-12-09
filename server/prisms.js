@@ -3174,7 +3174,6 @@ class STDPreprocessor extends BasePreprocessor {
 const defaultGenParam = {
     positivePrompt: "",
     negativePrompt: "",
-    batchCount: 1,
     refinerModel: null,
     refinerStart: 0.5,
     loras: [],
@@ -3298,7 +3297,6 @@ var ParamUtil;
         }
         result.prompt = param.positivePrompt;
         result.negative_prompt = param.negativePrompt;
-        result.batch_count = param.batchCount;
         return result;
     }
     ParamUtil.toDTHGen = toDTHGen;
@@ -3574,6 +3572,9 @@ class SDCommandEngine extends BaseCommandEngine {
         this.negative = taskData.negativePrompt;
         this.handler = handler;
     }
+    getSeed() {
+        return this.current.seed;
+    }
     buildAPIMap() {
         const result = {};
         for (const key in defaultGenParam) {
@@ -3839,7 +3840,7 @@ const IMAGE_SUFFIX = '.png';
 const IMAGE_DIGITS = 5;
 const THUMBNAIL_SUFFIX = '-small.jpg';
 const DRAWTHINGS_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
-const ESRGAN_TOOL = SettingsUtil.getLocation("/ThinkTank/Prisms/Tools/realesrgan-ncnn-vulkan");
+const ESRGAN_TOOL = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/Tools/realesrgan-ncnn-vulkan");
 const ESRGAN_MODELS = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/RealESRGAN");
 var ThumbnailUtil;
 (function (ThumbnailUtil) {
@@ -4361,19 +4362,27 @@ function splitGenerationBlocks(input) {
     }
     return result;
 }
-function advanceSeed(seed, count) {
-    for (let i = 0; i < count; ++i) {
+function batchSeed(head, index) {
+    if (index == 0) {
+        return head;
+    }
+    let seed = (head ^ 0x9E3779B9) >>> 0;
+    for (let i = 1; i < index; ++i) {
         seed = XSRandom.next(seed);
     }
     return seed;
 }
-function unrollGeneration(result, engine, preprocessor, taskData, input, seed) {
-    const count = Math.max(1, Math.floor(taskData.batchCount || 1));
-    taskData.seed = seed;
-    taskData.batchCount = count;
+function unrollGeneration(result, engine, preprocessor, taskData, input, commandSeed, batchCount) {
+    taskData.seed = commandSeed;
     const tasks = [];
-    engine.init(taskData, submitted => tasks.push(submitted));
-    preprocessor.init(seed, block => engine.handleBlock(block));
+    engine.init(taskData, submitted => {
+        const head = submitted.seed;
+        for (let index = 0; index < batchCount; ++index) {
+            const task = ParamUtil.duplicateSDGen(submitted);
+            task.seed = batchSeed(head, index);
+            tasks.push(task);
+        }
+    });
     for (const block of splitGenerationBlocks(input)) {
         preprocessor.handleBlock(block);
     }
@@ -4384,15 +4393,16 @@ function unrollGeneration(result, engine, preprocessor, taskData, input, seed) {
         }
         result.push(task);
     }
-    return advanceSeed(seed, count);
+    return engine.getSeed();
 }
-function unrollGenerations(baseData, input, sources) {
+function unrollGenerations(baseData, input, sources, batchCount) {
     const result = [];
     if (sources.length == 0) {
         sources.push(null);
     }
     const { engine, preprocessor } = createGenerationEngine();
-    let seed = baseData.seed;
+    preprocessor.init(XSRandom.next(baseData.seed), block => engine.handleBlock(block));
+    let commandSeed = baseData.seed;
     for (const source of sources) {
         const taskData = ParamUtil.duplicateSDGen(baseData);
         if (source) {
@@ -4402,9 +4412,9 @@ function unrollGenerations(baseData, input, sources) {
         else {
             taskData.strength = 1;
         }
-        seed = unrollGeneration(result, engine, preprocessor, taskData, substituteSource(input, source), seed);
+        commandSeed = unrollGeneration(result, engine, preprocessor, taskData, substituteSource(input, source), commandSeed, batchCount);
     }
-    return { tasks: result, seed };
+    return { tasks: result, seed: commandSeed };
 }
 function toServerTask(task) {
     const result = { ...ParamUtil.toDTHGen(task) };
@@ -4420,7 +4430,7 @@ function toServerTask(task) {
 async function enqueueTasks(project, tasks) {
     for (const task of tasks) {
         normalizeControlRange(task);
-        task.batch_count = Math.max(1, Math.floor(Number(task.batch_count) || 1));
+        task.batch_count = 1;
     }
     const entries = await appendGens(project, tasks);
     const jobs = [];
@@ -4580,7 +4590,7 @@ async function finalizeImage(project, ID, outputPath, imageBase64, taskData, sta
     }
     await saveThumbnail(project, formatImageFileName(ID));
     const genTime = Date.now() - startTime;
-    const resultTaskData = { ...taskData, batch_count: 1 };
+    const resultTaskData = { ...taskData };
     const extractedSeed = imageBase64 ? extractSeedFromImage(imageBase64) : null;
     if (extractedSeed !== null) {
         resultTaskData.seed = extractedSeed;
@@ -4601,11 +4611,10 @@ async function generateSpecialImage(project, ID, taskData, signal, onProgress) {
     }
     return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
 }
-async function generateBatchImages(project, IDs, taskData, signal, onProgress) {
+async function generateImage(project, ID, taskData, signal, onProgress) {
     const startTime = Date.now();
     const settings = getGenerationSettings();
-    const count = Math.max(1, Math.floor(Number(taskData.batch_count) || 1));
-    const outputPath = getImageFilePath(project, IDs[0]);
+    const outputPath = getImageFilePath(project, ID);
     const params = {
         ...DTHTTPAdapter.convertFrom(taskData),
         APIType: resolveAPIType(settings.mode),
@@ -4615,30 +4624,15 @@ async function generateBatchImages(project, IDs, taskData, signal, onProgress) {
         modelsFolder: settings.modelsFolder,
         inputMode: taskData.sourceImage ? 'path' : 'raw',
         inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
-        batchCount: count
+        batchCount: 1
     };
     console.log(`Generating via ${params.APIType}...`);
     const images = await ImageGenService.generate(params, outputPath, signal, onProgress) ?? [];
     if (images.length == 0 || signal?.aborted) {
         return [];
     }
-    const resultIDs = [IDs[0]];
-    if (images.length > 1) {
-        const extras = [];
-        for (let i = 1; i < images.length; ++i) {
-            extras.push({ ...taskData, batch_count: 1 });
-        }
-        for (const entry of await appendGens(project, extras)) {
-            resultIDs.push(entry.ID);
-        }
-    }
-    const result = [];
-    for (let i = 0; i < images.length; ++i) {
-        const path = getImageFilePath(project, resultIDs[i]);
-        await NodeUtil.writeFilePromise(path, Buffer.from(images[i], "base64"));
-        result.push(await finalizeImage(project, resultIDs[i], path, images[i], taskData, startTime));
-    }
-    return result;
+    await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+    return [await finalizeImage(project, ID, outputPath, images[0], taskData, startTime)];
 }
 async function generateImages(project, IDs, taskData, signal, onProgress) {
     if (taskData.type === 'correct' || taskData.type === 'upscale') {
@@ -4648,7 +4642,7 @@ async function generateImages(project, IDs, taskData, signal, onProgress) {
         }
         return result;
     }
-    return await generateBatchImages(project, IDs, taskData, signal, onProgress);
+    return await generateImage(project, IDs[0], taskData, signal, onProgress);
 }
 async function executeJob(job) {
     const IDs = getJobIDs(job);
@@ -4814,7 +4808,8 @@ async function handleBatchedGenerate(requestData) {
     const input = cleanString(requestData.combinedPrompt ?? baseData.combinedPrompt ?? '');
     delete baseData.combinedPrompt;
     const sources = requestData.sources || [];
-    const unrolled = unrollGenerations(baseData, input, sources);
+    const batchCount = Math.max(1, Math.floor(Number(requestData.batchCount) || 1));
+    const unrolled = unrollGenerations(baseData, input, sources, batchCount);
     const entries = await enqueueTasks(project, unrolled.tasks.map(toServerTask));
     executeQueue().catch(error => console.error('Queue execution failed:', error));
     return { entries, seed: unrolled.seed };

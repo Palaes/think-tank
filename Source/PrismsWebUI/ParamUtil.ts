@@ -104,7 +104,6 @@ namespace ParamUtil {
 
 		result.prompt = param.positivePrompt;
 		result.negative_prompt = param.negativePrompt;
-		result.batch_count = param.batchCount;
 
 		return result;
 	}

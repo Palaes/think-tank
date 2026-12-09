@@ -103,8 +103,8 @@ namespace SDConnector {
 		return result;
 	}
 
-	export async function generateTasks(taskData: GenParam, combinedPrompt: string, sources: any[]): Promise<{ entries: GenData[], seed: number }> {
-		const result = await getResponse("/api/generate", "POST", { project, taskData, combinedPrompt, sources });
+	export async function generateTasks(taskData: GenParam, combinedPrompt: string, sources: any[], batchCount: number): Promise<{ entries: GenData[], seed: number }> {
+		const result = await getResponse("/api/generate", "POST", { project, taskData, combinedPrompt, sources, batchCount });
 		for (const entry of result.entries) {
 			entry.status = entry.status || "pending";
 			entry.taskData = ParamUtil.fromDTHGen(entry.taskData);
