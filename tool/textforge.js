@@ -1088,6 +1088,61 @@ var TextUtil;
     }
     TextUtil.shiftIndent = shiftIndent;
 })(TextUtil || (TextUtil = {}));
+var DecisionFields;
+(function (DecisionFields) {
+    function createPart(fields) {
+        const lines = [];
+        for (const key in fields) {
+            const field = fields[key];
+            if (field.name) {
+                lines.push(`${field.name}: [${field.description}]`);
+            }
+            else {
+                lines.push(`[${field.description}]`);
+            }
+        }
+        if (lines.length) {
+            return lines.join("\n");
+        }
+        return null;
+    }
+    DecisionFields.createPart = createPart;
+    function parse(response, fields) {
+        const values = {};
+        for (const key in fields) {
+            const field = fields[key];
+            if (field.name) {
+                values[field.name] = field.value;
+            }
+        }
+        const remainder = TextUtil.parseLineFields(response, values);
+        const result = {};
+        for (const key in fields) {
+            const field = fields[key];
+            if (field.name) {
+                result[key] = values[field.name];
+            }
+            else {
+                result[key] = remainder;
+            }
+        }
+        return result;
+    }
+    DecisionFields.parse = parse;
+    function resolveType(field) {
+        if (field.type) {
+            return field.type;
+        }
+        if (Array.isArray(field.criteria)) {
+            return "score";
+        }
+        if (field.criteria) {
+            return "choice";
+        }
+        return "noul";
+    }
+    DecisionFields.resolveType = resolveType;
+})(DecisionFields || (DecisionFields = {}));
 var OllamaAdapter;
 (function (OllamaAdapter) {
     function createChatRequestBody(params, context) {
@@ -1139,6 +1194,75 @@ var OllamaAdapter;
         };
     }
     OllamaAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    function createDecisionRequestBody(params, request) {
+        const questions = {};
+        for (const key in request.fields) {
+            const field = request.fields[key];
+            const name = field.name ?? key;
+            const question = {
+                type: DecisionFields.resolveType(field),
+                instructions: field.description
+            };
+            if (field.criteria) {
+                question.criteria = field.criteria;
+            }
+            questions[name] = question;
+        }
+        const body = {
+            model: params.model,
+            state: request.state,
+            questions
+        };
+        if (request.images && request.images.length) {
+            body.images = request.images;
+        }
+        return body;
+    }
+    OllamaAdapter.createDecisionRequestBody = createDecisionRequestBody;
+    function processDecisionResponse(params, data, fields) {
+        const result = {};
+        for (const key in fields) {
+            const field = fields[key];
+            const answer = data.answers?.[field.name ?? key];
+            if (answer == null) {
+                result[key] = field.value ?? null;
+            }
+            else if (answer.choice != null) {
+                result[key] = answer.choice;
+            }
+            else if (answer.noul != null) {
+                result[key] = answer.noul >= 0.5 ? "true" : "false";
+            }
+            else if (answer.score != null) {
+                result[key] = String(answer.score);
+            }
+            else {
+                result[key] = field.value ?? null;
+            }
+        }
+        return result;
+    }
+    OllamaAdapter.processDecisionResponse = processDecisionResponse;
+    async function decide(params, request) {
+        const input = createDecisionRequestBody(params, request);
+        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
+        const init = {
+            method: "POST",
+            headers,
+            body: JSON.stringify(input)
+        };
+        if (request.handler && request.handler.controller) {
+            init.signal = request.handler.controller.signal;
+        }
+        const response = await fetch(params.APIHost, init);
+        if (response.ok == false) {
+            const errorText = await response.text();
+            throw new Error(`Ollama API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const data = await response.json();
+        return processDecisionResponse(params, data, request.fields);
+    }
+    OllamaAdapter.decide = decide;
 })(OllamaAdapter || (OllamaAdapter = {}));
 var OpenAIAdapter;
 (function (OpenAIAdapter) {
@@ -1178,12 +1302,38 @@ var OpenAIAdapter;
             const selection = data.choices[0];
             const payload = selection.message ?? selection.delta;
             if (payload) {
-                return { thinking: payload.reasoning_content ?? payload.reasoning ?? "", content: payload.content ?? "" };
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
             }
         }
         return { thinking: "", content: "" };
     }
     OpenAIAdapter.processChatResponseLine = processChatResponseLine;
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
     function convertMessage(message) {
         if (message.images == null || message.images.length == 0) {
             return { role: message.role, content: message.content };
@@ -1213,12 +1363,340 @@ var OpenAIAdapter;
         return "image/png";
     }
 })(OpenAIAdapter || (OpenAIAdapter = {}));
+var MistralAdapter;
+(function (MistralAdapter) {
+    const defaultExpressiveness = 1.0;
+    const thinkModeMap = {
+        "false": "none",
+        "true": "high",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "max": "max"
+    };
+    function createChatRequestBody(params, context) {
+        return {
+            messages: context.map(convertMessage),
+            model: params.model,
+            reasoning_effort: thinkModeMap[String(params.think)],
+            stream: true
+        };
+    }
+    MistralAdapter.createChatRequestBody = createChatRequestBody;
+    function processChatResponseLine(params, line) {
+        if (line.startsWith("data:")) {
+            line = line.slice(5).trim();
+            if (line == "[DONE]") {
+                return { thinking: "", content: "" };
+            }
+            const data = JSON.parse(line);
+            if (data.error) {
+                throw new Error(`Mistral API error: ${data.error.message}`);
+            }
+            if (data.choices == null || data.choices.length == 0) {
+                return { thinking: "", content: "" };
+            }
+            const selection = data.choices[0];
+            const payload = selection.message ?? selection.delta;
+            if (payload) {
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
+            }
+        }
+        return { thinking: "", content: "" };
+    }
+    MistralAdapter.processChatResponseLine = processChatResponseLine;
+    function createSpeechRequestBody(params, input, format) {
+        return {
+            model: params.model,
+            input: "[pause][pace=steady][emotion=calm]" + input,
+            voice_id: params.voice,
+            response_format: format,
+            expressiveness: defaultExpressiveness
+        };
+    }
+    MistralAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    async function processSpeechResponse(params, format, response, sink) {
+        const data = await response.json();
+        if (data.audio_data == null) {
+            throw new Error("Mistral speech response has no audio_data");
+        }
+        const audio = Buffer.from(data.audio_data, "base64");
+        if (format == "pcm") {
+            sink(float32ToInt16(audio));
+        }
+        else {
+            sink(audio);
+        }
+    }
+    MistralAdapter.processSpeechResponse = processSpeechResponse;
+    function float32ToInt16(buffer) {
+        const count = Math.floor(buffer.length / 4);
+        const result = Buffer.alloc(count * 2);
+        for (let index = 0; index < count; ++index) {
+            const value = Math.max(-1, Math.min(1, buffer.readFloatLE(index * 4)));
+            result.writeInt16LE(Math.round(value < 0 ? value * 32768 : value * 32767), index * 2);
+        }
+        return result;
+    }
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
+    function convertMessage(message) {
+        if (message.images == null || message.images.length == 0) {
+            return { role: message.role, content: message.content };
+        }
+        const parts = [];
+        if (message.content) {
+            parts.push({ type: "text", text: message.content });
+        }
+        for (const image of message.images) {
+            parts.push({ type: "image_url", image_url: { url: `data:${getMime(image)};base64,${image}` } });
+        }
+        return { role: message.role, content: parts };
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+})(MistralAdapter || (MistralAdapter = {}));
+var DIAdapter;
+(function (DIAdapter) {
+    const defaultAPIHost = "https://api.deepinfra.com/v1/openai";
+    const generationEndpoint = "/images/generations";
+    const thinkModeMap = {
+        "false": "none",
+        "true": "high",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "max": "max"
+    };
+    function createChatRequestBody(params, context) {
+        return {
+            messages: context.map(convertMessage),
+            model: params.model,
+            temperature: params.temp,
+            top_p: params.topP,
+            max_tokens: params.numPredict,
+            reasoning_effort: thinkModeMap[String(params.think)],
+            stream: true
+        };
+    }
+    DIAdapter.createChatRequestBody = createChatRequestBody;
+    function processChatResponseLine(params, line) {
+        if (line.startsWith("data:")) {
+            line = line.slice(5).trim();
+            if (line == "[DONE]") {
+                return { thinking: "", content: "" };
+            }
+            const data = JSON.parse(line);
+            if (data.error) {
+                throw new Error(`DeepInfra API error: ${data.error.message}`);
+            }
+            if (data.choices == null || data.choices.length == 0) {
+                return { thinking: "", content: "" };
+            }
+            const selection = data.choices[0];
+            const payload = selection.message ?? selection.delta;
+            if (payload) {
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
+            }
+        }
+        return { thinking: "", content: "" };
+    }
+    DIAdapter.processChatResponseLine = processChatResponseLine;
+    function createSpeechRequestBody(params, input, format) {
+        return {
+            model: params.model,
+            input,
+            voice: params.voice,
+            response_format: format
+        };
+    }
+    DIAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    function convertTo(params) {
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            prompt: params.positivePrompt,
+            model: params.model,
+            size: `${params.width ?? 1024}x${params.height ?? 1024}`,
+            n: params.batchCount ?? 1,
+            response_format: "b64_json"
+        };
+    }
+    DIAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: data.prompt ?? "",
+            model: data.model,
+            batchCount: data.n
+        };
+        if (data.size) {
+            const parts = data.size.split("x");
+            const width = parseInt(parts[0]);
+            const height = parseInt(parts[1]);
+            if (width > 0 && height > 0) {
+                result.width = width;
+                result.height = height;
+            }
+        }
+        return result;
+    }
+    DIAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    DIAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("DeepInfra API key is missing");
+        }
+        const body = {
+            prompt: data.prompt ?? "",
+            size: data.size ?? "1024x1024",
+            n: data.n ?? 1,
+            response_format: data.response_format ?? "b64_json"
+        };
+        if (data.model) {
+            body.model = data.model;
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const response = await fetch(`${host}${generationEndpoint}`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${data.APIKey}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body),
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`DeepInfra API error ${response.status}:`, errorText);
+            throw new Error(`DeepInfra API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const result = await response.json();
+        const images = [];
+        for (const item of result.data ?? []) {
+            if (item.b64_json) {
+                images.push(item.b64_json);
+            }
+        }
+        if (images.length == 0) {
+            throw new Error("DeepInfra returned no images");
+        }
+        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        return images;
+    }
+    DIAdapter.generate = generate;
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
+    function convertMessage(message) {
+        if (message.images == null || message.images.length == 0) {
+            return { role: message.role, content: message.content };
+        }
+        const parts = [];
+        if (message.content) {
+            parts.push({ type: "text", text: message.content });
+        }
+        for (const image of message.images) {
+            parts.push({ type: "image_url", image_url: { url: `data:${getMime(image)};base64,${image}` } });
+        }
+        return { role: message.role, content: parts };
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+})(DIAdapter || (DIAdapter = {}));
 var ChatService;
 (function (ChatService) {
     const adapters = {
         "default": OllamaAdapter,
         "ollama": OllamaAdapter,
-        "openai": OpenAIAdapter
+        "mistral": MistralAdapter,
+        "openai": OpenAIAdapter,
+        "di": DIAdapter,
+        "deepinfra": DIAdapter
     };
     async function generate(params, context, handler) {
         const adapter = adapters[params.APIType] ?? adapters["default"];

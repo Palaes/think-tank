@@ -574,6 +574,351 @@ function startServer(port, ...specs) {
         console.log("localhost:" + port);
     });
 }
+;
+function checkAbort(handler) {
+    if (handler.controller) {
+        if (handler.checkAbort) {
+            if (handler.checkAbort()) {
+                handler.controller.abort();
+            }
+        }
+    }
+}
+async function fetchText(url, method, headers, body) {
+    const request = { method };
+    if (headers) {
+        request.headers = headers;
+    }
+    if (typeof body == "string") {
+        request.body = body;
+    }
+    else if (body) {
+        request.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, request);
+    if (response.body) {
+        return StreamUtil.decode(StreamUtil.asIterable(response.body));
+    }
+    return "";
+}
+async function fetchData(url, method, headers, body) {
+    return JSON.parse(await fetchText(url, method, headers, body));
+}
+async function fetchByChunk(url, method, headers, body, handler) {
+    const request = { method };
+    if (handler.controller) {
+        request.signal = handler.controller.signal;
+    }
+    if (headers) {
+        request.headers = headers;
+    }
+    if (typeof body == "string") {
+        request.body = body;
+    }
+    else if (body) {
+        request.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, request);
+    if (response.body) {
+        const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
+        return StreamUtil.process(iterable, handler);
+    }
+    return "";
+}
+async function fetchByLine(url, method, headers, body, handler) {
+    const request = { method };
+    if (handler.controller) {
+        request.signal = handler.controller.signal;
+    }
+    if (headers) {
+        request.headers = headers;
+    }
+    if (typeof body == "string") {
+        request.body = body;
+    }
+    else if (body) {
+        request.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, request);
+    if (response.body) {
+        const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
+        return StreamUtil.process(iterable, handler);
+    }
+    return "";
+}
+var TextUtil;
+(function (TextUtil) {
+    function parseLineFields(input, output) {
+        const result = [];
+        for (const line of input.split("\n")) {
+            const match = line.match(/(\w+):(.+)/) ?? [];
+            const key = match[1];
+            const value = match[2];
+            if (key in output) {
+                output[key] = value.trim();
+            }
+            else {
+                result.push(line);
+            }
+        }
+        return result.join("\n");
+    }
+    TextUtil.parseLineFields = parseLineFields;
+    function parseMetaFields(input, output) {
+        const result = [];
+        for (const part of input.split(/\s+/)) {
+            const match = part.match(/(@?\w+)=(.+)/) ?? [];
+            const key = match[1];
+            const value = match[2];
+            if (key in output) {
+                output[key] = value;
+            }
+            else {
+                result.push(part);
+            }
+        }
+        return result.join(" ");
+    }
+    TextUtil.parseMetaFields = parseMetaFields;
+    async function parseStreamMeta(input, onMeta, onText) {
+        let inMeta = false;
+        let remainder = "";
+        for await (const token of metaTokens(input)) {
+            if (inMeta) {
+                if (token == "]]\n" || token == "]]") {
+                    onMeta(remainder);
+                    inMeta = false;
+                    remainder = "";
+                }
+                else {
+                    remainder += token;
+                }
+            }
+            else {
+                if (token == "[[") {
+                    inMeta = true;
+                }
+                else {
+                    onText(token);
+                }
+            }
+        }
+    }
+    TextUtil.parseStreamMeta = parseStreamMeta;
+    async function* metaTokens(stream) {
+        let remainder = "";
+        for await (const chunk of stream) {
+            const text = remainder + chunk;
+            const tokens = text.split(/(\[\[|\]\]\n|\]\])/);
+            remainder = tokens.pop();
+            yield* tokens;
+            if (remainder.endsWith("[") || remainder.endsWith("]")) {
+            }
+            else {
+                yield remainder;
+                remainder = "";
+            }
+        }
+        if (remainder) {
+            yield remainder;
+        }
+    }
+    TextUtil.metaTokens = metaTokens;
+    async function* trimChunks(stream) {
+        for await (let chunk of stream) {
+            chunk = chunk.trim();
+            if (chunk) {
+                yield chunk;
+            }
+        }
+    }
+    TextUtil.trimChunks = trimChunks;
+    async function* cleanChunks(stream) {
+        for await (let chunk of stream) {
+            yield normalizeTypography(chunk);
+        }
+    }
+    TextUtil.cleanChunks = cleanChunks;
+    ;
+    async function expandText(input, values, replacer) {
+        let match;
+        while (match = input.match(/\{\{([^{}]+)\}\}/)) {
+            const outer = match[0];
+            const key = match[1];
+            const result = values[key];
+            if (typeof result == "string") {
+                input = input.replace(outer, result);
+            }
+            else {
+                const result = await replacer(key);
+                if (typeof result == "string") {
+                    input = input.replace(outer, result);
+                }
+                else {
+                    input = input.replace(outer, "");
+                }
+            }
+        }
+        return input;
+    }
+    TextUtil.expandText = expandText;
+    function shortifyLineNicely(value, sizeLimit) {
+        if (value.length > sizeLimit) {
+            return value
+                .substring(0, sizeLimit)
+                .split(/\s+/)
+                .slice(0, -1)
+                .join(" ")
+                .concat("...");
+        }
+        return value
+            .split(/\s+/)
+            .join(" ");
+    }
+    TextUtil.shortifyLineNicely = shortifyLineNicely;
+    function shortifyTextNicely(value, countLimit, sizeLimit) {
+        const lines = value
+            .split(/\n/)
+            .map(line => line.trim())
+            .filter(Boolean);
+        if (lines.length > countLimit) {
+            lines.splice(countLimit - 1, lines.length - countLimit, "...");
+        }
+        return lines
+            .map(line => shortifyLineNicely(line, sizeLimit))
+            .filter(Boolean)
+            .join("\n");
+    }
+    TextUtil.shortifyTextNicely = shortifyTextNicely;
+    function normalizeLineEndings(input) {
+        return input.replace(/\r\n?/g, "\n");
+    }
+    TextUtil.normalizeLineEndings = normalizeLineEndings;
+    function normalizeBlankLines(input) {
+        return input
+            .replace(/[ \t]+\n/g, "\n")
+            .replace(/\n\n\n+/g, "\n\n")
+            .trim();
+    }
+    TextUtil.normalizeBlankLines = normalizeBlankLines;
+    function normalizeTypography(input) {
+        return input
+            .replace(/[‘’‚‛‹›]/g, "'")
+            .replace(/[“”„‟«»]/g, '"')
+            .replace(/…/g, "...")
+            .replace(/—/g, "–")
+            .replace(/‑/g, "-");
+    }
+    TextUtil.normalizeTypography = normalizeTypography;
+    function normalizeAll(input) {
+        return input
+            .replace(/\r\n?/g, "\n")
+            .replace(/[ \t]+\n/g, "\n")
+            .replace(/\n\n\n+/g, "\n\n")
+            .replace(/[‘’‚‛‹›]/g, "'")
+            .replace(/[“”„‟«»]/g, '"')
+            .replace(/…/g, "...")
+            .replace(/—/g, "–")
+            .replace(/‑/g, "-")
+            .trim();
+    }
+    TextUtil.normalizeAll = normalizeAll;
+    function shiftIndent(value, start, end, delta) {
+        const first = value.lastIndexOf("\n", start - 1) + 1;
+        const found = value.indexOf("\n", end);
+        const last = found < 0 ? value.length : found;
+        const lines = value.slice(first, last).split("\n");
+        const results = [];
+        const starts = [];
+        let position = first;
+        for (const line of lines) {
+            starts.push(position);
+            position += line.length + 1;
+            const lead = line.match(/^[ \t]*/)[0];
+            let tabs = 0;
+            let spaces = 0;
+            for (const char of lead) {
+                if (char == "\t") {
+                    ++tabs;
+                }
+                else {
+                    ++spaces;
+                }
+            }
+            const level = Math.max(0, Math.floor(tabs + spaces * 0.5 + delta));
+            results.push("\t".repeat(level) + line.slice(lead.length));
+        }
+        let newStart = start;
+        let newEnd = end;
+        for (let i = 0; i < lines.length; ++i) {
+            const change = results[i].length - lines[i].length;
+            if (starts[i] < start || (starts[i] == start && change > 0)) {
+                newStart += change;
+            }
+            if (starts[i] < end || (starts[i] == end && change > 0)) {
+                newEnd += change;
+            }
+        }
+        const replacement = results.join("\n");
+        return { value: value.slice(0, first) + replacement + value.slice(last), start: newStart, end: newEnd };
+    }
+    TextUtil.shiftIndent = shiftIndent;
+})(TextUtil || (TextUtil = {}));
+var DecisionFields;
+(function (DecisionFields) {
+    function createPart(fields) {
+        const lines = [];
+        for (const key in fields) {
+            const field = fields[key];
+            if (field.name) {
+                lines.push(`${field.name}: [${field.description}]`);
+            }
+            else {
+                lines.push(`[${field.description}]`);
+            }
+        }
+        if (lines.length) {
+            return lines.join("\n");
+        }
+        return null;
+    }
+    DecisionFields.createPart = createPart;
+    function parse(response, fields) {
+        const values = {};
+        for (const key in fields) {
+            const field = fields[key];
+            if (field.name) {
+                values[field.name] = field.value;
+            }
+        }
+        const remainder = TextUtil.parseLineFields(response, values);
+        const result = {};
+        for (const key in fields) {
+            const field = fields[key];
+            if (field.name) {
+                result[key] = values[field.name];
+            }
+            else {
+                result[key] = remainder;
+            }
+        }
+        return result;
+    }
+    DecisionFields.parse = parse;
+    function resolveType(field) {
+        if (field.type) {
+            return field.type;
+        }
+        if (Array.isArray(field.criteria)) {
+            return "score";
+        }
+        if (field.criteria) {
+            return "choice";
+        }
+        return "noul";
+    }
+    DecisionFields.resolveType = resolveType;
+})(DecisionFields || (DecisionFields = {}));
 var OllamaAdapter;
 (function (OllamaAdapter) {
     function createChatRequestBody(params, context) {
@@ -625,7 +970,570 @@ var OllamaAdapter;
         };
     }
     OllamaAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    function createDecisionRequestBody(params, request) {
+        const questions = {};
+        for (const key in request.fields) {
+            const field = request.fields[key];
+            const name = field.name ?? key;
+            const question = {
+                type: DecisionFields.resolveType(field),
+                instructions: field.description
+            };
+            if (field.criteria) {
+                question.criteria = field.criteria;
+            }
+            questions[name] = question;
+        }
+        const body = {
+            model: params.model,
+            state: request.state,
+            questions
+        };
+        if (request.images && request.images.length) {
+            body.images = request.images;
+        }
+        return body;
+    }
+    OllamaAdapter.createDecisionRequestBody = createDecisionRequestBody;
+    function processDecisionResponse(params, data, fields) {
+        const result = {};
+        for (const key in fields) {
+            const field = fields[key];
+            const answer = data.answers?.[field.name ?? key];
+            if (answer == null) {
+                result[key] = field.value ?? null;
+            }
+            else if (answer.choice != null) {
+                result[key] = answer.choice;
+            }
+            else if (answer.noul != null) {
+                result[key] = answer.noul >= 0.5 ? "true" : "false";
+            }
+            else if (answer.score != null) {
+                result[key] = String(answer.score);
+            }
+            else {
+                result[key] = field.value ?? null;
+            }
+        }
+        return result;
+    }
+    OllamaAdapter.processDecisionResponse = processDecisionResponse;
+    async function decide(params, request) {
+        const input = createDecisionRequestBody(params, request);
+        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
+        const init = {
+            method: "POST",
+            headers,
+            body: JSON.stringify(input)
+        };
+        if (request.handler && request.handler.controller) {
+            init.signal = request.handler.controller.signal;
+        }
+        const response = await fetch(params.APIHost, init);
+        if (response.ok == false) {
+            const errorText = await response.text();
+            throw new Error(`Ollama API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const data = await response.json();
+        return processDecisionResponse(params, data, request.fields);
+    }
+    OllamaAdapter.decide = decide;
 })(OllamaAdapter || (OllamaAdapter = {}));
+var MistralAdapter;
+(function (MistralAdapter) {
+    const defaultExpressiveness = 1.0;
+    const thinkModeMap = {
+        "false": "none",
+        "true": "high",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "max": "max"
+    };
+    function createChatRequestBody(params, context) {
+        return {
+            messages: context.map(convertMessage),
+            model: params.model,
+            reasoning_effort: thinkModeMap[String(params.think)],
+            stream: true
+        };
+    }
+    MistralAdapter.createChatRequestBody = createChatRequestBody;
+    function processChatResponseLine(params, line) {
+        if (line.startsWith("data:")) {
+            line = line.slice(5).trim();
+            if (line == "[DONE]") {
+                return { thinking: "", content: "" };
+            }
+            const data = JSON.parse(line);
+            if (data.error) {
+                throw new Error(`Mistral API error: ${data.error.message}`);
+            }
+            if (data.choices == null || data.choices.length == 0) {
+                return { thinking: "", content: "" };
+            }
+            const selection = data.choices[0];
+            const payload = selection.message ?? selection.delta;
+            if (payload) {
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
+            }
+        }
+        return { thinking: "", content: "" };
+    }
+    MistralAdapter.processChatResponseLine = processChatResponseLine;
+    function createSpeechRequestBody(params, input, format) {
+        return {
+            model: params.model,
+            input: "[pause][pace=steady][emotion=calm]" + input,
+            voice_id: params.voice,
+            response_format: format,
+            expressiveness: defaultExpressiveness
+        };
+    }
+    MistralAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    async function processSpeechResponse(params, format, response, sink) {
+        const data = await response.json();
+        if (data.audio_data == null) {
+            throw new Error("Mistral speech response has no audio_data");
+        }
+        const audio = Buffer.from(data.audio_data, "base64");
+        if (format == "pcm") {
+            sink(float32ToInt16(audio));
+        }
+        else {
+            sink(audio);
+        }
+    }
+    MistralAdapter.processSpeechResponse = processSpeechResponse;
+    function float32ToInt16(buffer) {
+        const count = Math.floor(buffer.length / 4);
+        const result = Buffer.alloc(count * 2);
+        for (let index = 0; index < count; ++index) {
+            const value = Math.max(-1, Math.min(1, buffer.readFloatLE(index * 4)));
+            result.writeInt16LE(Math.round(value < 0 ? value * 32768 : value * 32767), index * 2);
+        }
+        return result;
+    }
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
+    function convertMessage(message) {
+        if (message.images == null || message.images.length == 0) {
+            return { role: message.role, content: message.content };
+        }
+        const parts = [];
+        if (message.content) {
+            parts.push({ type: "text", text: message.content });
+        }
+        for (const image of message.images) {
+            parts.push({ type: "image_url", image_url: { url: `data:${getMime(image)};base64,${image}` } });
+        }
+        return { role: message.role, content: parts };
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+})(MistralAdapter || (MistralAdapter = {}));
+var DIAdapter;
+(function (DIAdapter) {
+    const defaultAPIHost = "https://api.deepinfra.com/v1/openai";
+    const generationEndpoint = "/images/generations";
+    const thinkModeMap = {
+        "false": "none",
+        "true": "high",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "max": "max"
+    };
+    function createChatRequestBody(params, context) {
+        return {
+            messages: context.map(convertMessage),
+            model: params.model,
+            temperature: params.temp,
+            top_p: params.topP,
+            max_tokens: params.numPredict,
+            reasoning_effort: thinkModeMap[String(params.think)],
+            stream: true
+        };
+    }
+    DIAdapter.createChatRequestBody = createChatRequestBody;
+    function processChatResponseLine(params, line) {
+        if (line.startsWith("data:")) {
+            line = line.slice(5).trim();
+            if (line == "[DONE]") {
+                return { thinking: "", content: "" };
+            }
+            const data = JSON.parse(line);
+            if (data.error) {
+                throw new Error(`DeepInfra API error: ${data.error.message}`);
+            }
+            if (data.choices == null || data.choices.length == 0) {
+                return { thinking: "", content: "" };
+            }
+            const selection = data.choices[0];
+            const payload = selection.message ?? selection.delta;
+            if (payload) {
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
+            }
+        }
+        return { thinking: "", content: "" };
+    }
+    DIAdapter.processChatResponseLine = processChatResponseLine;
+    function createSpeechRequestBody(params, input, format) {
+        return {
+            model: params.model,
+            input,
+            voice: params.voice,
+            response_format: format
+        };
+    }
+    DIAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    function convertTo(params) {
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            prompt: params.positivePrompt,
+            model: params.model,
+            size: `${params.width ?? 1024}x${params.height ?? 1024}`,
+            n: params.batchCount ?? 1,
+            response_format: "b64_json"
+        };
+    }
+    DIAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: data.prompt ?? "",
+            model: data.model,
+            batchCount: data.n
+        };
+        if (data.size) {
+            const parts = data.size.split("x");
+            const width = parseInt(parts[0]);
+            const height = parseInt(parts[1]);
+            if (width > 0 && height > 0) {
+                result.width = width;
+                result.height = height;
+            }
+        }
+        return result;
+    }
+    DIAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    DIAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("DeepInfra API key is missing");
+        }
+        const body = {
+            prompt: data.prompt ?? "",
+            size: data.size ?? "1024x1024",
+            n: data.n ?? 1,
+            response_format: data.response_format ?? "b64_json"
+        };
+        if (data.model) {
+            body.model = data.model;
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const response = await fetch(`${host}${generationEndpoint}`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${data.APIKey}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body),
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`DeepInfra API error ${response.status}:`, errorText);
+            throw new Error(`DeepInfra API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const result = await response.json();
+        const images = [];
+        for (const item of result.data ?? []) {
+            if (item.b64_json) {
+                images.push(item.b64_json);
+            }
+        }
+        if (images.length == 0) {
+            throw new Error("DeepInfra returned no images");
+        }
+        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        return images;
+    }
+    DIAdapter.generate = generate;
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
+    function convertMessage(message) {
+        if (message.images == null || message.images.length == 0) {
+            return { role: message.role, content: message.content };
+        }
+        const parts = [];
+        if (message.content) {
+            parts.push({ type: "text", text: message.content });
+        }
+        for (const image of message.images) {
+            parts.push({ type: "image_url", image_url: { url: `data:${getMime(image)};base64,${image}` } });
+        }
+        return { role: message.role, content: parts };
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+})(DIAdapter || (DIAdapter = {}));
+var KokoroAdapter;
+(function (KokoroAdapter) {
+    const defaultScript = "/Volumes/data/Code-Palaes/OTHER/Kokoro/Kokoro.py";
+    const defaultVoice = "af_heart";
+    const defaultLang = "a";
+    async function synthesize(params, input, format, sink, signal) {
+        if (signal && signal.aborted) {
+            throw new Error("Speech aborted");
+        }
+        const script = resolveScript(params.APIHost);
+        const python = resolvePython(script);
+        const env = createEnv(script);
+        const directory = NodeUtil.getPath(NodeUtil.os.tmpdir(), `kokoro-${Date.now()}-${Math.floor(Math.random() * 1000000)}`);
+        NodeUtil.makeDirSync(directory, { recursive: true });
+        try {
+            const voice = params.voice || defaultVoice;
+            const lang = resolveLang(params.model);
+            const args = [script, "-", "--voice", voice, "--lang", lang, "--out", directory];
+            await spawn(python, args, input, script, env, signal);
+            const paths = readChunkPaths(directory);
+            if (paths.length == 0) {
+                throw new Error("Kokoro returned no audio");
+            }
+            const buffers = paths.map(path => NodeUtil.readFileSync(path));
+            if (format == "wav") {
+                sink(combineWav(buffers));
+            }
+            else {
+                for (const buffer of buffers) {
+                    const data = findWavData(buffer);
+                    if (data) {
+                        sink(buffer.subarray(data.offset, data.offset + data.size));
+                    }
+                }
+            }
+        }
+        finally {
+            try {
+                NodeUtil.removeSync(directory, { recursive: true, force: true });
+            }
+            catch {
+            }
+        }
+    }
+    KokoroAdapter.synthesize = synthesize;
+    function resolveScript(tool) {
+        if (tool && NodeUtil.fs.existsSync(tool)) {
+            return tool;
+        }
+        return defaultScript;
+    }
+    function resolvePython(script) {
+        const candidate = NodeUtil.getPath(NodeUtil.path.dirname(script), ".venv", "bin", "python");
+        if (NodeUtil.fs.existsSync(candidate)) {
+            return candidate;
+        }
+        return "python3";
+    }
+    function createEnv(script) {
+        const basePath = NodeUtil.path.dirname(script);
+        for (const name of [".hf", "hf"]) {
+            const hfPath = NodeUtil.getPath(basePath, name);
+            if (NodeUtil.fs.existsSync(hfPath)) {
+                return { ...process.env, HF_HOME: hfPath };
+            }
+        }
+        return process.env;
+    }
+    function resolveLang(model) {
+        if (model && /^[a-z]$/.test(model)) {
+            return model;
+        }
+        return defaultLang;
+    }
+    function spawn(command, args, input, script, env, signal) {
+        const child = NodeUtil.process.spawn(command, args, { cwd: NodeUtil.path.dirname(script), env });
+        return new Promise((resolve, reject) => {
+            let stdout = "";
+            let stderr = "";
+            const abortCallback = () => child.kill();
+            if (signal) {
+                signal.addEventListener("abort", abortCallback);
+            }
+            child.stdout.on("data", data => {
+                const text = data.toString();
+                stdout += text;
+                process.stdout.write(text);
+            });
+            child.stderr.on("data", data => {
+                const text = data.toString();
+                stderr += text;
+                process.stderr.write(text);
+            });
+            child.on("close", code => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                if (signal && signal.aborted) {
+                    reject(new Error("Speech aborted"));
+                }
+                else if (code) {
+                    reject(new Error(`Kokoro failed with code ${code}: ${stderr}`));
+                }
+                else {
+                    resolve(stdout);
+                }
+            });
+            child.on("error", error => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                reject(error);
+            });
+            child.stdin.on("error", () => {
+            });
+            child.stdin.end(input);
+        });
+    }
+    function readChunkPaths(directory) {
+        const names = NodeUtil.readDirSync(directory);
+        const result = [];
+        for (const name of names) {
+            if (/^chunk_\d+\.wav$/.test(name)) {
+                result.push(name);
+            }
+        }
+        result.sort();
+        return result.map(name => NodeUtil.getPath(directory, name));
+    }
+    function findWavData(buffer) {
+        if (buffer.length < 12 || buffer.toString("ascii", 0, 4) != "RIFF") {
+            return null;
+        }
+        let offset = 12;
+        while (offset + 8 <= buffer.length) {
+            const id = buffer.toString("ascii", offset, offset + 4);
+            const size = buffer.readUInt32LE(offset + 4);
+            if (id == "data") {
+                return { offset: offset + 8, size: Math.min(size, buffer.length - offset - 8) };
+            }
+            offset += 8 + size + size % 2;
+        }
+        return null;
+    }
+    function combineWav(buffers) {
+        if (buffers.length == 1) {
+            return buffers[0];
+        }
+        const first = buffers[0];
+        const info = findWavData(first);
+        if (info == null) {
+            return first;
+        }
+        const chunks = [];
+        let total = 0;
+        for (const buffer of buffers) {
+            const data = findWavData(buffer);
+            if (data) {
+                const chunk = buffer.subarray(data.offset, data.offset + data.size);
+                chunks.push(chunk);
+                total += chunk.length;
+            }
+        }
+        const header = Buffer.from(first.subarray(0, info.offset));
+        header.writeUInt32LE(header.length - 8 + total, 4);
+        header.writeUInt32LE(total, info.offset - 4);
+        return Buffer.concat([header, ...chunks]);
+    }
+})(KokoroAdapter || (KokoroAdapter = {}));
 var SpeechText;
 (function (SpeechText) {
     const speakable = /[^\p{Script=Latin}\p{M}0-9\s.,!?;:'"()\[\]\/%&*+\-=…–—$€£@]/gu;
@@ -700,7 +1608,11 @@ var TTSService;
 (function (TTSService) {
     const adapters = {
         "default": OllamaAdapter,
-        "ollama": OllamaAdapter
+        "ollama": OllamaAdapter,
+        "mistral": MistralAdapter,
+        "di": DIAdapter,
+        "deepinfra": DIAdapter,
+        "kokoro": KokoroAdapter
     };
     TTSService.defaultSettings = {
         enabled: true,
@@ -717,6 +1629,19 @@ var TTSService;
             response.end();
             return;
         }
+        const adapter = adapters[params.APIType] ?? adapters["default"];
+        if (adapter.synthesize) {
+            const chunks = [];
+            await adapter.synthesize(params, input, "wav", (data) => {
+                chunks.push(data);
+            });
+            response.writeHead(200, { "Content-Type": "audio/wav" });
+            for (const chunk of chunks) {
+                response.write(chunk);
+            }
+            response.end();
+            return;
+        }
         const result = await requestSpeech(params, input, "wav");
         if (result.ok == false) {
             const message = await result.text();
@@ -725,11 +1650,9 @@ var TTSService;
             return;
         }
         response.writeHead(200, { "Content-Type": "audio/wav" });
-        if (result.body) {
-            for await (const chunk of StreamUtil.asIterable(result.body)) {
-                response.write(chunk);
-            }
-        }
+        await streamSpeech(params, "wav", result, (data) => {
+            response.write(data);
+        });
         response.end();
     }
     TTSService.synthesize = synthesize;
@@ -738,9 +1661,23 @@ var TTSService;
         if (input == "") {
             return;
         }
+        const adapter = adapters[params.APIType] ?? adapters["default"];
+        if (adapter.synthesize) {
+            await adapter.synthesize(params, input, "pcm", sink, signal);
+            return;
+        }
         const result = await requestSpeech(params, input, "pcm", signal);
         if (result.ok == false) {
             throw new Error(await result.text());
+        }
+        await streamSpeech(params, "pcm", result, sink);
+    }
+    TTSService.synthesizePCM = synthesizePCM;
+    async function streamSpeech(params, format, result, sink) {
+        const adapter = adapters[params.APIType] ?? adapters["default"];
+        if (adapter.processSpeechResponse) {
+            await adapter.processSpeechResponse(params, format, result, sink);
+            return;
         }
         if (result.body) {
             for await (const chunk of StreamUtil.asIterable(result.body)) {
@@ -748,9 +1685,11 @@ var TTSService;
             }
         }
     }
-    TTSService.synthesizePCM = synthesizePCM;
     function requestSpeech(params, input, format, signal) {
         const adapter = adapters[params.APIType] ?? adapters["default"];
+        if (adapter.createSpeechRequestBody == null) {
+            throw new Error(`${params.APIType} TTS adapter has no request builder`);
+        }
         const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
         const request = {
             method: "POST",
@@ -1702,302 +2641,6 @@ var ArkUtil;
     }
     ArkUtil.removeArk = removeArk;
 })(ArkUtil || (ArkUtil = {}));
-var PromptUtil;
-(function (PromptUtil) {
-    const agoraPath = SettingsUtil.getLocation("/ThinkTank/Agora");
-    const promptsPath = NodeUtil.getPath(agoraPath, "Prompts");
-    const arksPath = NodeUtil.getPath(agoraPath, "Arks");
-    async function listPrompts() {
-        const result = { global: await listMarkdown(promptsPath), arks: {} };
-        for (const arkName of await ArkUtil.getArkNames()) {
-            result.arks[arkName] = await listMarkdown(NodeUtil.getPath(arksPath, arkName));
-        }
-        return result;
-    }
-    PromptUtil.listPrompts = listPrompts;
-    async function readPrompt(arkName, name) {
-        return FileUtil.readTextLocked(getPromptPath(arkName, name));
-    }
-    PromptUtil.readPrompt = readPrompt;
-    async function writePrompt(arkName, name, content) {
-        await FileUtil.writeTextLocked(getPromptPath(arkName, name), content);
-        return content;
-    }
-    PromptUtil.writePrompt = writePrompt;
-    function getPromptPath(arkName, name) {
-        if (arkName) {
-            return NodeUtil.getPath(arksPath, arkName, name);
-        }
-        return NodeUtil.getPath(promptsPath, name);
-    }
-    async function listMarkdown(root) {
-        const result = [];
-        for (const name of await LibraryUtil.listDirectoryEntries(root)) {
-            if (name.endsWith(".md")) {
-                result.push(name);
-            }
-        }
-        result.sort();
-        return result;
-    }
-})(PromptUtil || (PromptUtil = {}));
-var TodoUtil;
-(function (TodoUtil) {
-    const todoPath = SettingsUtil.getLocation("/ThinkTank/Agora/TODOs");
-    async function listTodos() {
-        const result = [];
-        for (const name of await LibraryUtil.listDirectoryEntries(todoPath)) {
-            if (name.endsWith(".txt")) {
-                result.push(name);
-            }
-        }
-        result.sort();
-        return result;
-    }
-    TodoUtil.listTodos = listTodos;
-    async function createTodo(name) {
-        await FileUtil.writeTextLocked(NodeUtil.getPath(todoPath, name), "");
-        return name;
-    }
-    TodoUtil.createTodo = createTodo;
-    async function renameTodo(oldName, newName) {
-        await NodeUtil.renamePromise(NodeUtil.getPath(todoPath, oldName), NodeUtil.getPath(todoPath, newName));
-        return newName;
-    }
-    TodoUtil.renameTodo = renameTodo;
-    async function removeTodo(name) {
-        await NodeUtil.removePromise(NodeUtil.getPath(todoPath, name));
-        return name;
-    }
-    TodoUtil.removeTodo = removeTodo;
-    async function readTodo(name) {
-        return FileUtil.readTextLocked(NodeUtil.getPath(todoPath, name));
-    }
-    TodoUtil.readTodo = readTodo;
-    async function writeTodo(name, content) {
-        await FileUtil.writeTextLocked(NodeUtil.getPath(todoPath, name), content);
-        return content;
-    }
-    TodoUtil.writeTodo = writeTodo;
-})(TodoUtil || (TodoUtil = {}));
-var TextUtil;
-(function (TextUtil) {
-    function parseLineFields(input, output) {
-        const result = [];
-        for (const line of input.split("\n")) {
-            const match = line.match(/(\w+):(.+)/) ?? [];
-            const key = match[1];
-            const value = match[2];
-            if (key in output) {
-                output[key] = value.trim();
-            }
-            else {
-                result.push(line);
-            }
-        }
-        return result.join("\n");
-    }
-    TextUtil.parseLineFields = parseLineFields;
-    function parseMetaFields(input, output) {
-        const result = [];
-        for (const part of input.split(/\s+/)) {
-            const match = part.match(/(@?\w+)=(.+)/) ?? [];
-            const key = match[1];
-            const value = match[2];
-            if (key in output) {
-                output[key] = value;
-            }
-            else {
-                result.push(part);
-            }
-        }
-        return result.join(" ");
-    }
-    TextUtil.parseMetaFields = parseMetaFields;
-    async function parseStreamMeta(input, onMeta, onText) {
-        let inMeta = false;
-        let remainder = "";
-        for await (const token of metaTokens(input)) {
-            if (inMeta) {
-                if (token == "]]\n" || token == "]]") {
-                    onMeta(remainder);
-                    inMeta = false;
-                    remainder = "";
-                }
-                else {
-                    remainder += token;
-                }
-            }
-            else {
-                if (token == "[[") {
-                    inMeta = true;
-                }
-                else {
-                    onText(token);
-                }
-            }
-        }
-    }
-    TextUtil.parseStreamMeta = parseStreamMeta;
-    async function* metaTokens(stream) {
-        let remainder = "";
-        for await (const chunk of stream) {
-            const text = remainder + chunk;
-            const tokens = text.split(/(\[\[|\]\]\n|\]\])/);
-            remainder = tokens.pop();
-            yield* tokens;
-            if (remainder.endsWith("[") || remainder.endsWith("]")) {
-            }
-            else {
-                yield remainder;
-                remainder = "";
-            }
-        }
-        if (remainder) {
-            yield remainder;
-        }
-    }
-    TextUtil.metaTokens = metaTokens;
-    async function* trimChunks(stream) {
-        for await (let chunk of stream) {
-            chunk = chunk.trim();
-            if (chunk) {
-                yield chunk;
-            }
-        }
-    }
-    TextUtil.trimChunks = trimChunks;
-    async function* cleanChunks(stream) {
-        for await (let chunk of stream) {
-            yield normalizeTypography(chunk);
-        }
-    }
-    TextUtil.cleanChunks = cleanChunks;
-    ;
-    async function expandText(input, values, replacer) {
-        let match;
-        while (match = input.match(/\{\{([^{}]+)\}\}/)) {
-            const outer = match[0];
-            const key = match[1];
-            const result = values[key];
-            if (typeof result == "string") {
-                input = input.replace(outer, result);
-            }
-            else {
-                const result = await replacer(key);
-                if (typeof result == "string") {
-                    input = input.replace(outer, result);
-                }
-                else {
-                    input = input.replace(outer, "");
-                }
-            }
-        }
-        return input;
-    }
-    TextUtil.expandText = expandText;
-    function shortifyLineNicely(value, sizeLimit) {
-        if (value.length > sizeLimit) {
-            return value
-                .substring(0, sizeLimit)
-                .split(/\s+/)
-                .slice(0, -1)
-                .join(" ")
-                .concat("...");
-        }
-        return value
-            .split(/\s+/)
-            .join(" ");
-    }
-    TextUtil.shortifyLineNicely = shortifyLineNicely;
-    function shortifyTextNicely(value, countLimit, sizeLimit) {
-        const lines = value
-            .split(/\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-        if (lines.length > countLimit) {
-            lines.splice(countLimit - 1, lines.length - countLimit, "...");
-        }
-        return lines
-            .map(line => shortifyLineNicely(line, sizeLimit))
-            .filter(Boolean)
-            .join("\n");
-    }
-    TextUtil.shortifyTextNicely = shortifyTextNicely;
-    function normalizeLineEndings(input) {
-        return input.replace(/\r\n?/g, "\n");
-    }
-    TextUtil.normalizeLineEndings = normalizeLineEndings;
-    function normalizeBlankLines(input) {
-        return input
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n\n\n+/g, "\n\n")
-            .trim();
-    }
-    TextUtil.normalizeBlankLines = normalizeBlankLines;
-    function normalizeTypography(input) {
-        return input
-            .replace(/[‘’‚‛‹›]/g, "'")
-            .replace(/[“”„‟«»]/g, '"')
-            .replace(/…/g, "...")
-            .replace(/—/g, "–")
-            .replace(/‑/g, "-");
-    }
-    TextUtil.normalizeTypography = normalizeTypography;
-    function normalizeAll(input) {
-        return input
-            .replace(/\r\n?/g, "\n")
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n\n\n+/g, "\n\n")
-            .replace(/[‘’‚‛‹›]/g, "'")
-            .replace(/[“”„‟«»]/g, '"')
-            .replace(/…/g, "...")
-            .replace(/—/g, "–")
-            .replace(/‑/g, "-")
-            .trim();
-    }
-    TextUtil.normalizeAll = normalizeAll;
-    function shiftIndent(value, start, end, delta) {
-        const first = value.lastIndexOf("\n", start - 1) + 1;
-        const found = value.indexOf("\n", end);
-        const last = found < 0 ? value.length : found;
-        const lines = value.slice(first, last).split("\n");
-        const results = [];
-        const starts = [];
-        let position = first;
-        for (const line of lines) {
-            starts.push(position);
-            position += line.length + 1;
-            const lead = line.match(/^[ \t]*/)[0];
-            let tabs = 0;
-            let spaces = 0;
-            for (const char of lead) {
-                if (char == "\t") {
-                    ++tabs;
-                }
-                else {
-                    ++spaces;
-                }
-            }
-            const level = Math.max(0, Math.floor(tabs + spaces * 0.5 + delta));
-            results.push("\t".repeat(level) + line.slice(lead.length));
-        }
-        let newStart = start;
-        let newEnd = end;
-        for (let i = 0; i < lines.length; ++i) {
-            const change = results[i].length - lines[i].length;
-            if (starts[i] < start || (starts[i] == start && change > 0)) {
-                newStart += change;
-            }
-            if (starts[i] < end || (starts[i] == end && change > 0)) {
-                newEnd += change;
-            }
-        }
-        const replacement = results.join("\n");
-        return { value: value.slice(0, first) + replacement + value.slice(last), start: newStart, end: newEnd };
-    }
-    TextUtil.shiftIndent = shiftIndent;
-})(TextUtil || (TextUtil = {}));
 var ContextUtil;
 (function (ContextUtil) {
     const chatsPath = SettingsUtil.getLocation("/ThinkTank/Agora/Chats");
@@ -2186,78 +2829,6 @@ var ContextUtil;
     }
     ContextUtil.setEntry = setEntry;
 })(ContextUtil || (ContextUtil = {}));
-;
-function checkAbort(handler) {
-    if (handler.controller) {
-        if (handler.checkAbort) {
-            if (handler.checkAbort()) {
-                handler.controller.abort();
-            }
-        }
-    }
-}
-async function fetchText(url, method, headers, body) {
-    const request = { method };
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        return StreamUtil.decode(StreamUtil.asIterable(response.body));
-    }
-    return "";
-}
-async function fetchData(url, method, headers, body) {
-    return JSON.parse(await fetchText(url, method, headers, body));
-}
-async function fetchByChunk(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
-async function fetchByLine(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
 var OpenAIAdapter;
 (function (OpenAIAdapter) {
     const thinkModeMap = {
@@ -2296,12 +2867,38 @@ var OpenAIAdapter;
             const selection = data.choices[0];
             const payload = selection.message ?? selection.delta;
             if (payload) {
-                return { thinking: payload.reasoning_content ?? payload.reasoning ?? "", content: payload.content ?? "" };
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
             }
         }
         return { thinking: "", content: "" };
     }
     OpenAIAdapter.processChatResponseLine = processChatResponseLine;
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
     function convertMessage(message) {
         if (message.images == null || message.images.length == 0) {
             return { role: message.role, content: message.content };
@@ -2336,7 +2933,10 @@ var ChatService;
     const adapters = {
         "default": OllamaAdapter,
         "ollama": OllamaAdapter,
-        "openai": OpenAIAdapter
+        "mistral": MistralAdapter,
+        "openai": OpenAIAdapter,
+        "di": DIAdapter,
+        "deepinfra": DIAdapter
     };
     async function generate(params, context, handler) {
         const adapter = adapters[params.APIType] ?? adapters["default"];
@@ -2493,751 +3093,1445 @@ var ParamsUtil;
     }
     ParamsUtil.setArkSettings = setArkSettings;
 })(ParamsUtil || (ParamsUtil = {}));
-var TopicMatcher;
-(function (TopicMatcher) {
-    const stopWordList = [
-        "about", "after", "again", "against", "all", "almost", "along", "already", "also",
-        "although", "always", "among", "an", "and", "another", "any", "anything", "are",
-        "around", "as", "at", "be", "became", "because", "become", "been", "before",
-        "being", "below", "between", "both", "but", "by", "can", "cannot", "could",
-        "did", "do", "does", "doing", "done", "down", "during", "each", "either", "else",
-        "enough", "even", "ever", "every", "for", "from", "further", "get", "got", "had",
-        "has", "have", "having", "he", "her", "here", "him", "his", "how", "however",
-        "i", "if", "in", "into", "is", "it", "its", "itself", "just", "least", "like",
-        "likely", "may", "maybe", "me", "might", "more", "most", "must", "my", "never",
-        "no", "not", "now", "of", "off", "on", "once", "only", "or", "other", "our",
-        "out", "over", "own", "perhaps", "quite", "rather", "really", "same", "shall", "she",
-        "should", "since", "so", "some", "something", "still", "such", "than", "that", "the",
-        "their", "them", "then", "there", "these", "they", "this", "those", "though",
-        "through", "thus", "to", "too", "toward", "under", "until", "up", "upon", "us",
-        "very", "was", "we", "well", "were", "what", "when", "where", "whether", "which",
-        "while", "who", "why", "will", "with", "within", "without", "would", "you", "your"
-    ];
-    const stopWords = {};
-    for (const word of stopWordList) {
-        stopWords[word] = true;
-    }
-    const defaultScoreProfile = {
-        wAge: 8,
-        eAge: 2,
-        oAge: 0.3,
-        cAge: 0.6,
-        oWeight: 0.2,
-        cWeight: 0.6,
-        eTopic: 0.2,
-        oTopic: 0.2,
-        cTopic: 0.6,
-        eRand: 5,
-        oRand: 0.4,
-        cRand: 0.2
-    };
-    const referenceEntries = 8;
-    function scorePair(text1, text2) {
-        return scoreTerms(toTerms(text1), toTerms(text2));
-    }
-    TopicMatcher.scorePair = scorePair;
-    function scoreMemories(reference, entries, now = Date.now(), profile = defaultScoreProfile) {
-        let minWeight = Infinity;
-        let maxWeight = -Infinity;
-        for (const entry of entries) {
-            const weight = entry.weight ?? 5;
-            if (weight < minWeight) {
-                minWeight = weight;
-            }
-            if (weight > maxWeight) {
-                maxWeight = weight;
-            }
-        }
-        const result = [];
-        for (const entry of entries) {
-            result.push(scoreMemory(entry, reference, minWeight, maxWeight, now, profile));
-        }
-        return result;
-    }
-    TopicMatcher.scoreMemories = scoreMemories;
-    function selectRecent(entries, longCount, shortCount) {
-        const ranked = [...entries].sort((a, b) => b.end - a.end);
-        const longCap = Math.max(0, longCount);
-        const expanded = ranked.slice(0, longCap);
-        const shorts = ranked.slice(longCap, longCap + Math.max(0, shortCount));
-        expanded.sort((a, b) => a.end - b.end);
-        shorts.sort((a, b) => a.end - b.end);
-        return { shorts, expanded };
-    }
-    TopicMatcher.selectRecent = selectRecent;
-    TopicMatcher.timeProfile = {
-        wAge: 8,
-        eAge: 2,
-        oAge: 0.3,
-        cAge: 0.6,
-        oWeight: 0.2,
-        cWeight: 0.6,
-        eTopic: 0.2,
-        oTopic: 0.5,
-        cTopic: 0,
-        eRand: 5,
-        oRand: 0.5,
-        cRand: 0
-    };
-    TopicMatcher.topicProfile = {
-        wAge: 8,
-        eAge: 2,
-        oAge: 0.4,
-        cAge: 0.2,
-        oWeight: 0.4,
-        cWeight: 0.2,
-        eTopic: 0.2,
-        oTopic: 0.2,
-        cTopic: 0.6,
-        eRand: 1,
-        oRand: 0.4,
-        cRand: 0.2
-    };
-    function selectByProfile(activeContext, entries, profile, longCount, shortCount, longMinScore, shortMinScore, now = Date.now()) {
-        const reference = contextReference(activeContext);
-        const scores = [];
-        for (const entry of entries) {
-            scores.push(scoreEntry(entry, reference, profile, now));
-        }
-        return pickByScores(entries, scores, longCount, shortCount, longMinScore, shortMinScore);
-    }
-    TopicMatcher.selectByProfile = selectByProfile;
-    function pickByScores(entries, scores, longCount, shortCount, longMinScore, shortMinScore) {
-        const longOrder = [];
-        for (let i = 0; i < entries.length; ++i) {
-            if (scores[i] >= longMinScore) {
-                longOrder.push(i);
-            }
-        }
-        longOrder.sort((a, b) => scores[b] - scores[a]);
-        const longPicks = longOrder.slice(0, Math.max(0, longCount));
-        const expanded = longPicks.map((index) => entries[index]);
-        const used = new Set(longPicks);
-        const shortOrder = [];
-        for (let i = 0; i < entries.length; ++i) {
-            if (used.has(i) == false && scores[i] >= shortMinScore) {
-                shortOrder.push(i);
-            }
-        }
-        shortOrder.sort((a, b) => scores[b] - scores[a]);
-        const shorts = shortOrder.slice(0, Math.max(0, shortCount)).map((index) => entries[index]);
-        expanded.sort((a, b) => a.end - b.end);
-        shorts.sort((a, b) => a.end - b.end);
-        return { shorts, expanded };
-    }
-    function scoreEntry(entry, reference, profile, now) {
-        const days = Math.max(0, now - entry.end) / 86400000;
-        const age = 1 / (1 + Math.pow(days / profile.wAge, profile.eAge));
-        const weight = Math.min(1, Math.max(0, (entry.weight ?? 5) / 9));
-        const ageScore = profile.oAge + profile.cAge * age;
-        const weightScore = profile.oWeight + profile.cWeight * weight;
-        const topicScore = profile.cTopic ? profile.oTopic + profile.cTopic * Math.pow(scorePair(reference, entry.short ?? ""), profile.eTopic) : profile.oTopic;
-        const randScore = profile.cRand ? profile.oRand + profile.cRand * Math.pow(Math.random(), profile.eRand) : profile.oRand;
-        return pmix(pmix(ageScore, weightScore), pmix(randScore, topicScore));
-    }
-    function pmix(a, b) {
-        return 2 * a * b / (1 + (1 - 2 * a) * (1 - 2 * b));
-    }
-    function selectMemories(reference, entries, time, expandedThreshold, expandedMin, expandedMax, shortThreshold, shortMin, shortMax) {
-        const scores = scoreMemories(reference, entries, time);
-        const ranked = [];
-        for (let i = 0; i < entries.length; ++i) {
-            ranked.push({ index: i, entry: entries[i], score: scores[i] });
-        }
-        ranked.sort((a, b) => b.score - a.score);
-        const used = new Set();
-        const expandedItems = takeRanked(ranked, expandedThreshold, expandedMin, expandedMax, used);
-        const shortItems = takeRanked(ranked, shortThreshold, shortMin, shortMax, used);
-        expandedItems.sort((a, b) => a.index - b.index);
-        shortItems.sort((a, b) => a.index - b.index);
-        const expanded = [];
-        for (const item of expandedItems) {
-            expanded.push(item.entry);
-        }
-        const shorts = [];
-        for (const item of shortItems) {
-            shorts.push(item.entry);
-        }
-        return { shorts, expanded };
-    }
-    TopicMatcher.selectMemories = selectMemories;
-    function selectMemoriesFor(activeContext, memories, shortMax = 300, longMax = 30) {
-        return selectMemories(contextReference(activeContext), memories, Date.now(), 0.9, 10, longMax, 0.5, 100, shortMax);
-    }
-    TopicMatcher.selectMemoriesFor = selectMemoriesFor;
-    function contextReference(activeContext) {
-        const parts = [];
-        const first = Math.max(0, activeContext.length - referenceEntries);
-        for (let i = first; i < activeContext.length; ++i) {
-            parts.push(ContextUtil.entryToText(activeContext[i], ContextUtil.minimalTemplate));
-        }
-        return parts.join("\n");
-    }
-    function toTerms(text) {
-        const result = {};
-        const words = (text ?? "").toLowerCase().match(/[a-z0-9']+/g) ?? [];
-        for (const word of words) {
-            if (word.length < 3) {
-                continue;
-            }
-            if (stopWords[word]) {
-                continue;
-            }
-            result[word] = (result[word] ?? 0) + 1;
-        }
-        return result;
-    }
-    function scoreMemory(entry, reference, minWeight, maxWeight, now, profile) {
-        const noisePenalty = 1 - profile.cRand * Math.pow(Math.random(), profile.eRand);
-        const weightPenalty = 1 - profile.cWeight * normalizeWeight(entry.weight ?? 5, minWeight, maxWeight);
-        const agePenalty = 1 - profile.cAge * scoreAge(entry, now, profile);
-        const topicPenalty = 1 - profile.cTopic * Math.pow(scorePair(reference, entry.short ?? ""), profile.eTopic);
-        return 1 - noisePenalty * weightPenalty * agePenalty * topicPenalty;
-    }
-    function scoreAge(entry, now, profile) {
-        const days = Math.max(0, now - entry.end) / 86400000;
-        return 1 / (1 + Math.pow(days / profile.wAge, profile.eAge));
-    }
-    function normalizeWeight(weight, minWeight, maxWeight) {
-        if (maxWeight == minWeight) {
-            return 0;
-        }
-        return (weight - minWeight) / (maxWeight - minWeight);
-    }
-    function takeRanked(ranked, threshold, minCount, maxCount, used) {
-        const result = [];
-        const cap = Math.max(0, Math.floor(maxCount));
-        const floor = Math.min(Math.max(0, Math.floor(minCount)), cap);
-        for (const item of ranked) {
-            if (result.length >= cap) {
-                break;
-            }
-            if (used.has(item.index)) {
-                continue;
-            }
-            if (item.score >= threshold) {
-                result.push(item);
-                used.add(item.index);
-            }
-        }
-        for (const item of ranked) {
-            if (result.length >= floor) {
-                break;
-            }
-            if (used.has(item.index)) {
-                continue;
-            }
-            result.push(item);
-            used.add(item.index);
-        }
-        return result;
-    }
-    function scoreTerms(left, right) {
-        let dot = 0;
-        let leftSize = 0;
-        let rightSize = 0;
-        for (const term in left) {
-            const weight = 1 + Math.log(left[term]);
-            leftSize += weight * weight;
-            if (term in right) {
-                dot += weight * (1 + Math.log(right[term]));
-            }
-        }
-        for (const term in right) {
-            const weight = 1 + Math.log(right[term]);
-            rightSize += weight * weight;
-        }
-        if (leftSize == 0 || rightSize == 0) {
-            return 0;
-        }
-        return dot / Math.sqrt(leftSize * rightSize);
-    }
-})(TopicMatcher || (TopicMatcher = {}));
-var MemoryUtil;
-(function (MemoryUtil) {
-    const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
-    const timeLongFloor = 0.6;
-    const timeShortFloor = 0.2;
-    const topicLongScoreFloor = 0.5;
-    const topicShortScoreFloor = 0.3;
-    MemoryUtil.defaultSettings = {
-        model: "default",
-        prompt: "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
-        timeBasedShorts: 200,
-        timeBasedLongs: 20,
-        activeCount: 2,
-        activeEntries: 8,
-        activeLines: 2,
-        activeLength: 80,
-        currentChatShorts: 10,
-        currentChatLongs: 5,
-        topicBasedShorts: 10,
-        topicBasedLongs: 5,
-        allowRead: true,
-        allowWrite: true
-    };
-    async function getPromptParts(params) {
-        return [];
-    }
-    MemoryUtil.getPromptParts = getPromptParts;
-    async function initialize() {
-        await WorkshopUtil.scheduleEvery("memory-main", "1h");
-    }
-    MemoryUtil.initialize = initialize;
-    async function onWakeUp(params) {
-        console.log("memory wake up");
-    }
-    MemoryUtil.onWakeUp = onWakeUp;
-    function getTimeRange(params, context) {
-        let start = 0;
-        let end = 0;
-        for (const entry of context) {
-            if (entry.time) {
-                start = start || entry.time;
-                end = entry.time || end;
-            }
-        }
-        start = start || params.created;
-        end = end || params.updated;
-        return { start, end };
-    }
-    async function onUpdate(params, context) {
-        for (const arkName of params.members) {
-            if (arkName == params.process.userName) {
-                continue;
-            }
-            const arkParams = await ParamsUtil.getCombinedParams(params.chatID, params.handler, arkName);
-            if (arkParams.memory.allowWrite == false) {
-                continue;
-            }
-            if (context.length == 0) {
-                await removeMemoryEntry(arkName, `active-${params.chatID}`);
-                continue;
-            }
-            const { start, end } = getTimeRange(arkParams, context);
-            const entry = { source: params.chatID, short: `latest memory from chat ${params.chatID}`, start, end };
-            await writeCatalogueEntry(arkName, `active-${params.chatID}`, entry);
-        }
-    }
-    MemoryUtil.onUpdate = onUpdate;
-    async function onDelete(params) {
-        params.handler.streamInfo("Deleting active memory...");
-        await removeActiveMemory(params);
-    }
-    MemoryUtil.onDelete = onDelete;
-    async function removeActiveMemory(params) {
-        for (const arkName of await ArkUtil.getArkNames()) {
-            await removeMemoryEntry(arkName, `active-${params.chatID}`);
-        }
-    }
-    MemoryUtil.removeActiveMemory = removeActiveMemory;
-    async function removeChatMemories(chatID) {
-        for (const arkName of await ArkUtil.getArkNames()) {
-            const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
-            const memoryData = await LibraryUtil.readEntries(cataloguePath);
-            for (const memoryName of Object.keys(memoryData)) {
-                if (memoryData[memoryName].source == chatID) {
-                    await removeMemoryEntry(arkName, memoryName);
-                }
-            }
-        }
-    }
-    MemoryUtil.removeChatMemories = removeChatMemories;
-    async function onBlock(params, block) {
-        if (params.members.length < 3) {
-            if (params.memory.allowWrite) {
-                params.handler.streamInfo("Memorizing old block...");
-                await memorizeBlock(params, block);
-            }
-            return;
-        }
-        const jobs = [];
-        for (const name of params.members) {
-            if (name == params.process.userName) {
-                continue;
-            }
-            let present = true;
-            const filtered = [];
-            for (const entry of block) {
-                const called = ContextUtil.getReportArk(entry, "chat-call", " joined");
-                const left = ContextUtil.getReportArk(entry, "chat-leave", " left");
-                if (called == name) {
-                    present = true;
-                    filtered.push(entry);
-                }
-                else if (left == name) {
-                    filtered.push(entry);
-                    present = false;
-                }
-                else if (entry.role == "ark" && entry.name == name) {
-                    present = true;
-                    filtered.push(entry);
-                }
-                else if (present) {
-                    filtered.push(entry);
-                }
-            }
-            if (filtered.length == 0) {
-                continue;
-            }
-            const arkParams = await ParamsUtil.getCombinedParams(params.chatID, params.handler, name);
-            if (arkParams.memory.allowWrite == false) {
-                continue;
-            }
-            jobs.push({ params: arkParams, block: filtered });
-        }
-        if (jobs.length == 0) {
-            return;
-        }
-        params.handler.streamInfo("Memorizing old block...");
-        for (const job of jobs) {
-            await memorizeBlock(job.params, job.block);
-        }
-    }
-    MemoryUtil.onBlock = onBlock;
-    async function memorizeBlock(params, block) {
-        const { start, end } = getTimeRange(params, block);
-        const cataloguePath = NodeUtil.getPath(arksPath, params.process.arkName, "catalogue.json");
-        const { year, month, day, padded } = await LibraryUtil.nextParts(cataloguePath);
-        const name = `${year}-${month}-${day}-${padded}`;
-        const fields = {
-            short: { name: "Short", description: "one line summary" },
-            tags: { name: "Tags", description: "comma separated tags", value: "missing tag list" },
-            weight: { name: "Weight", description: "importance from 0 to 10", value: "5" },
-            content: { description: "the memory paragraph" }
+var DTHTTPAdapter;
+(function (DTHTTPAdapter) {
+    const generationEndpoint = "/sdapi/v1/txt2img";
+    const img2imgEndpoint = "/sdapi/v1/img2img";
+    function convertTo(params) {
+        const result = {
+            APIHost: params.APIHost,
+            inputMode: params.inputMode,
+            inputImage: params.inputImage,
+            prompt: params.positivePrompt,
+            negative_prompt: params.negativePrompt,
+            batch_count: params.batchCount,
+            seed: params.seed,
+            seed_mode: params.seedMode,
+            model: params.model,
+            refiner_model: params.refinerModel,
+            refiner_start: params.refinerStart,
+            loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
+            controls: params.controls.filter(control => control.file).map(convertControlTo),
+            sampler: params.sampler,
+            steps: params.steps,
+            guidance_scale: params.cfg,
+            shift: params.shift,
+            stochastic_sampling_gamma: params.sss,
+            strength: params.strength,
+            hires_fix_strength: params.hiResStrength,
+            tiled_decoding: params.tiled,
+            decoding_tile_width: 768,
+            decoding_tile_height: 768,
+            decoding_tile_overlap: 128,
+            tiled_diffusion: params.tiled,
+            diffusion_tile_width: params.tileSize,
+            diffusion_tile_height: params.tileSize,
+            diffusion_tile_overlap: params.tileOverlap
         };
-        const result = await GenerateUtil.generateMemory(params, block, fields);
-        if (result == null) {
-            params.handler.streamInfo("Memory produced no content.");
-            return;
+        if (params.hiRes) {
+            result.hires_fix = true;
+            result.width = params.hiResWidth;
+            result.height = params.hiResHeight;
+            result.hires_fix_width = params.width;
+            result.hires_fix_height = params.height;
         }
-        const content = result.content.trim();
-        if (content == "") {
-            params.handler.streamInfo("Memory produced no content.");
-            return;
+        else {
+            result.hires_fix = false;
+            result.width = params.width;
+            result.height = params.height;
+            result.hires_fix_width = params.hiResWidth;
+            result.hires_fix_height = params.hiResHeight;
         }
-        const short = result.short || TextUtil.shortifyLineNicely(content, 200);
-        const weight = parseFloat(result.weight) || 5;
-        const entry = { source: params.chatID, short, start, end, weight };
-        await addMemoryEntry(params.process.arkName, name, content, entry);
-        params.handler.streamRaw("\n");
+        result.original_width = params.originalWidth;
+        result.original_height = params.originalHeight;
+        result.target_width = params.targetWidth;
+        result.target_height = params.targetHeight;
+        result.negative_original_width = params.negativeWidth;
+        result.negative_original_height = params.negativeHeight;
+        return result;
     }
-    MemoryUtil.memorizeBlock = memorizeBlock;
-    async function loadMemories(params, context, useActives) {
-        if (params.memory.allowRead == false) {
+    DTHTTPAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APITool: "",
+            inputMode: data.inputMode ?? "path",
+            inputImage: data.inputImage ?? null,
+            positivePrompt: data.prompt ?? "",
+            negativePrompt: data.negative_prompt ?? "",
+            batchCount: data.batch_count,
+            seed: data.seed,
+            seedMode: data.seed_mode,
+            model: data.model,
+            refinerModel: data.refiner_model,
+            refinerStart: data.refiner_start,
+            loras: (data.loras ?? []).filter(lora => lora.file).map(convertLoRAFrom),
+            controls: (data.controls ?? []).filter(control => control.file).map(convertControlFrom),
+            sampler: data.sampler,
+            steps: data.steps,
+            cfg: data.guidance_scale,
+            shift: data.shift,
+            sss: data.stochastic_sampling_gamma,
+            strength: data.strength,
+            hiResStrength: data.hires_fix_strength,
+            tiled: data.tiled_diffusion ?? false,
+            tileSize: data.diffusion_tile_width,
+            tileOverlap: data.diffusion_tile_overlap,
+            customSizeEmbed: data.original_width != null
+        };
+        if (data.hires_fix) {
+            result.hiRes = true;
+            result.width = Math.min(data.width, data.hires_fix_width);
+            result.height = Math.min(data.height, data.hires_fix_height);
+            result.hiResWidth = Math.max(data.width, data.hires_fix_width);
+            result.hiResHeight = Math.max(data.height, data.hires_fix_height);
+        }
+        else {
+            result.hiRes = false;
+            result.width = data.width;
+            result.height = data.height;
+            result.hiResWidth = data.hires_fix_width;
+            result.hiResHeight = data.hires_fix_height;
+        }
+        result.originalWidth = data.original_width;
+        result.originalHeight = data.original_height;
+        result.targetWidth = data.target_width;
+        result.targetHeight = data.target_height;
+        result.negativeWidth = data.negative_original_width;
+        result.negativeHeight = data.negative_original_height;
+        return result;
+    }
+    DTHTTPAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
             return null;
         }
-        const cataloguePath = NodeUtil.getPath(arksPath, params.process.arkName, "catalogue.json");
-        const memory = await LibraryUtil.readEntries(cataloguePath);
-        const actives = [];
-        const otherEntries = [];
-        const chatEntries = [];
-        const names = new Map();
-        for (const name in memory) {
-            if (name == `active-${params.chatID}`) {
-            }
-            else if (name.startsWith("active")) {
-                actives.push(name);
-            }
-            else {
-                const entry = memory[name];
-                if (entry.source == params.chatID) {
-                    chatEntries.push(entry);
-                }
-                else {
-                    otherEntries.push(entry);
-                }
-                names.set(entry, name);
-            }
-        }
-        const activeTemplate = { ...ContextUtil.minimalTemplate, lineCount: params.memory.activeLines, lineLength: params.memory.activeLength };
-        const activeCount = Math.max(0, Math.floor(params.memory.activeCount));
-        const activeLines = [];
-        for (const name of activeCount ? actives.slice(-activeCount) : []) {
-            const entry = memory[name];
-            const sourceContext = await ContextUtil.loadActive(entry.source);
-            const content = ContextUtil.contextToText(sourceContext ?? [], activeTemplate, params.memory.activeEntries);
-            if (content.trim() == "") {
-                if (params.memory.allowWrite) {
-                    await removeMemoryEntry(params.process.arkName, name);
-                }
-            }
-            else {
-                activeLines.push(`Active memory from ${entry.source}:\n\n${content}\n`);
-            }
-        }
-        const chatLongs = Math.max(0, Math.floor(params.memory.currentChatLongs));
-        const chatShorts = Math.max(0, Math.floor(params.memory.currentChatShorts));
-        const chatSelection = TopicMatcher.selectRecent(chatEntries, chatLongs, chatShorts);
-        const timeLongs = Math.max(0, Math.floor(params.memory.timeBasedLongs) - chatSelection.expanded.length);
-        const timeShorts = Math.max(0, Math.floor(params.memory.timeBasedShorts) - chatSelection.shorts.length);
-        const topicLongs = Math.max(0, Math.floor(params.memory.topicBasedLongs));
-        const topicShorts = Math.max(0, Math.floor(params.memory.topicBasedShorts));
-        const timeSelection = TopicMatcher.selectByProfile(context, otherEntries, TopicMatcher.timeProfile, timeLongs, timeShorts, timeLongFloor, timeShortFloor);
-        const timeSelected = new Set([...timeSelection.shorts, ...timeSelection.expanded]);
-        const chatSelected = new Set([...chatSelection.shorts, ...chatSelection.expanded]);
-        const topicPool = [];
-        for (const entry of otherEntries) {
-            if (timeSelected.has(entry) == false) {
-                topicPool.push(entry);
-            }
-        }
-        for (const entry of chatEntries) {
-            if (chatSelected.has(entry) == false) {
-                topicPool.push(entry);
-            }
-        }
-        const topicSelection = TopicMatcher.selectByProfile(context, topicPool, TopicMatcher.topicProfile, topicLongs, topicShorts, topicLongScoreFloor, topicShortScoreFloor);
-        const lines = [];
-        appendShorts(lines, "Older memories:\n", timeSelection.shorts);
-        await appendLongs(lines, "Recent memories:\n", timeSelection.expanded, params.process.arkName, names);
-        if (useActives && activeLines.length) {
-            lines.push("Latest from other chats:\n");
-            lines.push(...activeLines);
-        }
-        appendShorts(lines, "Older memories from this chat:\n", chatSelection.shorts);
-        await appendLongs(lines, "Recent memories from this chat:\n", chatSelection.expanded, params.process.arkName, names);
-        appendShorts(lines, "Loosely related memories:\n", topicSelection.shorts);
-        await appendLongs(lines, "Closely related memories:\n", topicSelection.expanded, params.process.arkName, names);
-        return lines.join("\n").trim();
     }
-    MemoryUtil.loadMemories = loadMemories;
-    async function loadShortMemories(arkName, context, limit) {
-        const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
-        const memory = await LibraryUtil.readEntries(cataloguePath);
-        const entries = [];
-        for (const name in memory) {
-            if (name.startsWith("active")) {
-                continue;
-            }
-            entries.push(memory[name]);
+    DTHTTPAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        const config = { ...data };
+        delete config.APIHost;
+        delete config.inputMode;
+        delete config.inputImage;
+        if (data.inputImage) {
+            config.init_images = [readInputImage(data)];
+            const response = await forward(data.APIHost, img2imgEndpoint, "POST", JSON.stringify(config), signal);
+            return response.images ?? [];
         }
-        const selection = TopicMatcher.selectMemoriesFor(context, entries);
-        const result = [];
-        const start = Math.max(0, selection.shorts.length - Math.max(0, Math.floor(limit)));
-        for (let index = start; index < selection.shorts.length; ++index) {
-            const short = selection.shorts[index].short?.trim();
-            if (short) {
-                result.push(short);
-            }
+        const response = await forward(data.APIHost, generationEndpoint, "POST", JSON.stringify(config), signal);
+        return response.images ?? [];
+    }
+    DTHTTPAdapter.generate = generate;
+    function readInputImage(data) {
+        if (data.inputMode == "path") {
+            const buffer = NodeUtil.readFileSync(data.inputImage);
+            return buffer.toString("base64");
         }
+        return data.inputImage;
+    }
+    function convertLoRATo(param) {
+        return { file: param.file, weight: param.weight };
+    }
+    function convertLoRAFrom(param) {
+        return { file: param.file, weight: param.weight };
+    }
+    function convertControlTo(param) {
+        return {
+            file: param.file,
+            weight: param.weight,
+            control_importance: param.priority ?? "balanced",
+            guidance_start: param.start ?? 0,
+            guidance_end: param.end ?? 1,
+            input_override: param.inputOverride ?? "",
+            target_blocks: param.targetBlocks ?? [],
+            no_prompt: false,
+            down_sampling_rate: 1,
+            global_average_pooling: false
+        };
+    }
+    function convertControlFrom(param) {
+        return {
+            file: param.file,
+            weight: param.weight,
+            priority: param.control_importance,
+            start: param.guidance_start,
+            end: param.guidance_end,
+            inputOverride: param.input_override,
+            targetBlocks: param.target_blocks
+        };
+    }
+    async function forward(APIHost, endpoint, method, body, signal) {
+        const url = `${APIHost}${endpoint}`;
+        const response = await fetch(url, {
+            method,
+            headers: body ? { "Content-Type": "application/json" } : {},
+            body,
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`Draw Things API error ${response.status}:`, errorText);
+            throw new Error(`Draw Things API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const text = await response.text();
+        try {
+            return JSON.parse(text);
+        }
+        catch (error) {
+            console.error("Failed to parse response:", text.substring(0, 500));
+            throw error;
+        }
+    }
+})(DTHTTPAdapter || (DTHTTPAdapter = {}));
+var DTCLIAdapter;
+(function (DTCLIAdapter) {
+    const samplerNames = [
+        "DPM++ 2M Karras",
+        "Euler a",
+        "DDIM",
+        "UniPC",
+        "DPM++ SDE Karras",
+        "PLMS",
+        "LCM",
+        "Euler A Substep",
+        "DPM++ SDE Substep",
+        "TCD",
+        "Euler A Trailing",
+        "DPM++ SDE Trailing",
+        "DPM++ 2M AYS",
+        "Euler A AYS",
+        "DPM++ SDE AYS",
+        "DPM++ 2M Trailing",
+        "DDIM Trailing",
+        "UniPC Trailing",
+        "UniPC AYS",
+        "TCD Trailing"
+    ];
+    const seedModeNames = [
+        "Legacy",
+        "Torch",
+        "Scale Alike"
+    ];
+    function convertTo(params) {
+        const sampler = samplerNames.indexOf(params.sampler);
+        const seedMode = seedModeNames.indexOf(params.seedMode);
+        const result = {
+            APITool: params.APITool,
+            modelsFolder: params.modelsFolder,
+            inputMode: params.inputMode,
+            inputImage: params.inputImage,
+            prompt: params.positivePrompt,
+            negativePrompt: params.negativePrompt,
+            seed: params.seed,
+            seedMode,
+            batchCount: params.batchCount,
+            model: params.model,
+            refinerModel: params.refinerModel,
+            refinerStart: params.refinerStart,
+            loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
+            controls: params.controls.filter(control => control.file).map(convertControlTo),
+            sampler,
+            steps: params.steps,
+            guidanceScale: params.cfg,
+            shift: params.shift,
+            stochasticSamplingGamma: params.sss,
+            strength: params.strength,
+            hiresFixStrength: params.hiResStrength,
+            tiledDecoding: params.tiled,
+            decodingTileWidth: 768,
+            decodingTileHeight: 768,
+            decodingTileOverlap: 128,
+            tiledDiffusion: params.tiled,
+            diffusionTileWidth: params.tileSize,
+            diffusionTileHeight: params.tileSize,
+            diffusionTileOverlap: params.tileOverlap
+        };
+        if (params.hiRes) {
+            result.hiresFix = true;
+            result.width = params.hiResWidth;
+            result.height = params.hiResHeight;
+            result.hiresFixWidth = params.width;
+            result.hiresFixHeight = params.height;
+        }
+        else {
+            result.hiresFix = false;
+            result.width = params.width;
+            result.height = params.height;
+            result.hiresFixWidth = params.hiResWidth;
+            result.hiresFixHeight = params.hiResHeight;
+        }
+        result.originalImageWidth = params.originalWidth;
+        result.originalImageHeight = params.originalHeight;
+        result.targetImageWidth = params.targetWidth;
+        result.targetImageHeight = params.targetHeight;
+        result.negativeOriginalImageWidth = params.negativeWidth;
+        result.negativeOriginalImageHeight = params.negativeHeight;
         return result;
     }
-    MemoryUtil.loadShortMemories = loadShortMemories;
-    function appendShorts(lines, header, entries) {
-        if (entries.length == 0) {
-            return;
+    DTCLIAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: "",
+            APITool: data.APITool ?? "",
+            modelsFolder: data.modelsFolder ?? null,
+            inputMode: data.inputMode ?? "path",
+            inputImage: data.inputImage ?? null,
+            positivePrompt: data.prompt ?? "",
+            negativePrompt: data.negativePrompt ?? "",
+            batchCount: data.batchCount,
+            seed: data.seed,
+            seedMode: seedModeNames[data.seedMode],
+            model: data.model,
+            refinerModel: data.refinerModel,
+            refinerStart: data.refinerStart,
+            loras: (data.loras ?? []).filter(lora => lora.file).map(convertLoRAFrom),
+            controls: (data.controls ?? []).filter(control => control.file).map(convertControlFrom),
+            sampler: samplerNames[data.sampler],
+            steps: data.steps,
+            cfg: data.guidanceScale,
+            shift: data.shift,
+            sss: data.stochasticSamplingGamma,
+            strength: data.strength,
+            hiResStrength: data.hiresFixStrength,
+            tiled: data.tiledDiffusion ?? false,
+            tileSize: data.diffusionTileWidth,
+            tileOverlap: data.diffusionTileOverlap,
+            customSizeEmbed: data.originalImageWidth != null
+        };
+        if (data.hiresFix) {
+            result.hiRes = true;
+            result.width = Math.min(data.width, data.hiresFixWidth);
+            result.height = Math.min(data.height, data.hiresFixHeight);
+            result.hiResWidth = Math.max(data.width, data.hiresFixWidth);
+            result.hiResHeight = Math.max(data.height, data.hiresFixHeight);
         }
-        lines.push(header);
-        for (const entry of entries) {
-            const date = DateUtil.toLocalDate(entry.start);
-            lines.push(`${date} – ${entry.short}`);
+        else {
+            result.hiRes = false;
+            result.width = data.width;
+            result.height = data.height;
+            result.hiResWidth = data.hiresFixWidth;
+            result.hiResHeight = data.hiresFixHeight;
         }
-        lines.push("");
+        result.originalWidth = data.originalImageWidth;
+        result.originalHeight = data.originalImageHeight;
+        result.targetWidth = data.targetImageWidth;
+        result.targetHeight = data.targetImageHeight;
+        result.negativeWidth = data.negativeOriginalImageWidth;
+        result.negativeHeight = data.negativeOriginalImageHeight;
+        return result;
     }
-    async function appendLongs(lines, header, entries, arkName, names) {
-        if (entries.length == 0) {
-            return;
-        }
-        lines.push(header);
-        for (const entry of entries) {
-            const name = names.get(entry);
-            const start = DateUtil.toLocalFull(entry.start);
-            const end = DateUtil.toLocalFull(entry.end);
-            const path = NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
-            const content = await FileUtil.readTextLocked(path) ?? "";
-            lines.push(`Memory from ${entry.source} at ${start} to ${end}:\n\n${content}\n`);
-        }
-    }
-    async function addMemoryEntry(arkName, name, content, entry) {
-        const memoriesPath = NodeUtil.getPath(arksPath, arkName, "Memories");
-        await NodeUtil.makeDirPromise(memoriesPath, { recursive: true });
-        const memoryPath = NodeUtil.getPath(memoriesPath, `${name}.txt`);
-        await FileUtil.writeTextLocked(memoryPath, content);
-        const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
-        await LibraryUtil.setEntry(cataloguePath, name, entry);
-    }
-    async function saveMemory(arkName, content, entry) {
-        const { year, month, day, padded } = await LibraryUtil.nextParts(cataloguePath(arkName));
-        const name = `${year}-${month}-${day}-${padded}`;
-        await addMemoryEntry(arkName, name, content, entry);
-        return name;
-    }
-    MemoryUtil.saveMemory = saveMemory;
-    async function createMemory(arkName) {
-        const { year, month, day, time, padded } = await LibraryUtil.nextParts(cataloguePath(arkName));
-        const name = `${year}-${month}-${day}-${padded}`;
-        const entry = { source: "manual", short: "", start: time, end: time, weight: 1 };
-        await addMemoryEntry(arkName, name, "", entry);
-        return name;
-    }
-    MemoryUtil.createMemory = createMemory;
-    async function removeMemory(arkName, name) {
-        await removeMemoryEntry(arkName, name);
-        return name;
-    }
-    MemoryUtil.removeMemory = removeMemory;
-    async function removeMemoryEntry(arkName, name) {
+    DTCLIAdapter.convertFrom = convertFrom;
+    function parse(data) {
         try {
-            const path = NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
-            await NodeUtil.removePromise(path);
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    DTCLIAdapter.parse = parse;
+    async function generate(data, outputPath, signal, onProgress) {
+        const tool = data.APITool ?? "draw-things-cli";
+        const config = { ...data };
+        delete config.APITool;
+        delete config.modelsFolder;
+        delete config.inputMode;
+        delete config.inputImage;
+        delete config.prompt;
+        delete config.negativePrompt;
+        const configJson = JSON.stringify(config);
+        const args = [
+            "generate",
+            "--config-json", configJson,
+            "-p", data.prompt ?? "",
+            "--output", outputPath,
+            "--model", data.model ?? "",
+            "--models-dir", data.modelsFolder ?? ""
+        ];
+        let inputPath = null;
+        if (data.inputImage) {
+            if (data.inputMode == "path") {
+                inputPath = data.inputImage;
+            }
+            else {
+                inputPath = `${outputPath}.input.png`;
+                await NodeUtil.writeFilePromise(inputPath, Buffer.from(data.inputImage, "base64"));
+            }
+            args.push("--image", inputPath);
+        }
+        if (data.negativePrompt) {
+            args.push("--negative-prompt", data.negativePrompt);
+        }
+        try {
+            return await spawn(tool, args, outputPath, signal, onProgress);
+        }
+        finally {
+            if (inputPath && data.inputMode == "raw") {
+                try {
+                    await NodeUtil.removePromise(inputPath);
+                }
+                catch {
+                }
+            }
+        }
+    }
+    DTCLIAdapter.generate = generate;
+    function spawn(tool, args, outputPath, signal, onProgress) {
+        const directory = NodeUtil.path.dirname(outputPath);
+        const before = new Set();
+        try {
+            for (const name of NodeUtil.readDirSync(directory)) {
+                before.add(name);
+            }
         }
         catch {
         }
-        const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
-        await LibraryUtil.removeEntry(cataloguePath, name);
-    }
-    async function listMemories(arkName) {
-        const entries = await LibraryUtil.readEntries(cataloguePath(arkName));
-        const result = [];
-        for (const name in entries) {
-            result.push(name);
-        }
-        result.sort((a, b) => a < b ? -1 : 1);
-        return result;
-    }
-    MemoryUtil.listMemories = listMemories;
-    async function readCatalogueEntry(arkName, name) {
-        return LibraryUtil.getEntry(cataloguePath(arkName), name);
-    }
-    MemoryUtil.readCatalogueEntry = readCatalogueEntry;
-    async function writeCatalogueEntry(arkName, name, entry) {
-        await LibraryUtil.setEntry(cataloguePath(arkName), name, entry);
-        return entry;
-    }
-    MemoryUtil.writeCatalogueEntry = writeCatalogueEntry;
-    async function readMemoryFile(arkName, name) {
-        return FileUtil.readTextLocked(memoryPath(arkName, name));
-    }
-    MemoryUtil.readMemoryFile = readMemoryFile;
-    async function writeMemoryFile(arkName, name, content) {
-        await NodeUtil.makeDirPromise(NodeUtil.getPath(arksPath, arkName, "Memories"), { recursive: true });
-        await FileUtil.writeTextLocked(memoryPath(arkName, name), content);
-        return content;
-    }
-    MemoryUtil.writeMemoryFile = writeMemoryFile;
-    function cataloguePath(arkName) {
-        return NodeUtil.getPath(arksPath, arkName, "catalogue.json");
-    }
-    function memoryPath(arkName, name) {
-        return NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
-    }
-})(MemoryUtil || (MemoryUtil = {}));
-var WebService;
-(function (WebService) {
-    const adapters = {
-        "default": OllamaAdapter,
-        "ollama": OllamaAdapter
-    };
-    async function search(params, query) {
-        const adapter = adapters[params.APIType] ?? adapters["default"];
-        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
-        const input = adapter.createSearchRequestBody(params, query);
-        const data = await fetchData(`${params.APIHost}/web_search`, "POST", headers, input);
-        const results = adapter.processSearchResponseData(params, data);
-        return formatSearchResult(results, params.maxLength);
-    }
-    WebService.search = search;
-    function formatSearchResult(results, maxLength) {
-        return results.map((result) => {
-            const cleaned = TextUtil.normalizeAll(result.content);
-            const shortened = TextUtil.shortifyLineNicely(cleaned, maxLength);
-            return `Title: ${result.title}\nLink: ${result.url}\nContent:\n${shortened}`;
-        }).join("\n\n");
-    }
-    async function fetch(params, url) {
-        const adapter = adapters[params.APIType] ?? adapters["default"];
-        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
-        const input = adapter.createFetchRequestBody(params, url);
-        const data = await fetchData(`${params.APIHost}/web_fetch`, "POST", headers, input);
-        const results = adapter.processFetchResponseData(params, data);
-        return formatFetchResult(results, params.maxLength);
-    }
-    WebService.fetch = fetch;
-    function formatFetchResult(result, maxLength) {
-        const cleaned = TextUtil.normalizeAll(result.content);
-        const shortened = TextUtil.shortifyLineNicely(cleaned, maxLength);
-        const links = result.links.join("\n");
-        return `Title: ${result.title}\nContent:\n${shortened}\nLinks:\n${links}`;
-    }
-})(WebService || (WebService = {}));
-var WebWorkshop;
-(function (WebWorkshop) {
-    WebWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Web");
-    WebWorkshop.settingsPath = NodeUtil.getPath(WebWorkshop.rootPath, "settings.json");
-    WebWorkshop.defaultWebSettings = {
-        enabled: true,
-        APIType: "ollama",
-        APIHost: "https://ollama.com/api",
-        APIKey: ""
-    };
-    function getActions(params) {
-        if (params.web.enabled) {
-            return {
-                web: {
-                    fetch: fetchAction,
-                    search: searchAction,
-                    "wide-search": wideSearchAction,
-                    "deep-search": deepSearchAction
+        const child = NodeUtil.process.spawn(tool, args);
+        return new Promise((resolve, reject) => {
+            let stderr = "";
+            let progressText = "";
+            const collectProgress = (text) => {
+                if (!onProgress) {
+                    return;
+                }
+                progressText += text;
+                if (progressText.length > 4096) {
+                    progressText = progressText.slice(-4096);
+                }
+                const percentage = parseProgress(progressText);
+                if (percentage != null) {
+                    onProgress(percentage);
                 }
             };
+            const abortCallback = () => child.kill();
+            if (signal) {
+                signal.addEventListener("abort", abortCallback);
+            }
+            child.stdout.on("data", data => {
+                const str = data.toString();
+                process.stdout.write(str);
+                collectProgress(str);
+            });
+            child.stderr.on("data", data => {
+                const str = data.toString();
+                stderr += str;
+                process.stderr.write(str);
+                collectProgress(str);
+            });
+            child.on("close", code => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                if (signal && signal.aborted) {
+                    reject(new Error("Generation aborted"));
+                }
+                else if (code != 0) {
+                    console.error(`draw-things-cli failed with code ${code}`);
+                    reject(new Error(`draw-things-cli failed: ${stderr}`));
+                }
+                else {
+                    const paths = collectOutputPaths(outputPath, before);
+                    if (paths.length == 0) {
+                        reject(new Error(`Output file not found: ${outputPath}`));
+                        return;
+                    }
+                    try {
+                        const images = paths.map(path => NodeUtil.readFileSync(path).toString("base64"));
+                        for (const path of paths) {
+                            if (path != outputPath) {
+                                try {
+                                    NodeUtil.removeSync(path);
+                                }
+                                catch {
+                                }
+                            }
+                        }
+                        resolve(images);
+                    }
+                    catch (error) {
+                        reject(new Error(`Failed to read output image: ${error}`));
+                    }
+                }
+            });
+            child.on("error", error => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                console.error("Failed to spawn draw-things-cli:", error);
+                reject(error);
+            });
+        });
+    }
+    function collectOutputPaths(outputPath, before) {
+        const directory = NodeUtil.path.dirname(outputPath);
+        const base = NodeUtil.path.basename(outputPath);
+        let names = [];
+        try {
+            names = NodeUtil.readDirSync(directory);
         }
-        return {};
-    }
-    WebWorkshop.getActions = getActions;
-    async function initialize() {
-        await NodeUtil.makeDirPromise(WebWorkshop.rootPath, { recursive: true });
-        await ensureSettings();
-    }
-    WebWorkshop.initialize = initialize;
-    async function ensureSettings() {
-        await SettingsUtil.ensure(WebWorkshop.settingsPath, WebWorkshop.defaultWebSettings);
-    }
-    WebWorkshop.ensureSettings = ensureSettings;
-    async function readSettings() {
-        return SettingsUtil.read(WebWorkshop.settingsPath, WebWorkshop.defaultWebSettings);
-    }
-    WebWorkshop.readSettings = readSettings;
-    async function editSettings(overrides) {
-        return SettingsUtil.edit(WebWorkshop.settingsPath, overrides, WebWorkshop.defaultWebSettings);
-    }
-    WebWorkshop.editSettings = editSettings;
-    async function getPromptParts(params) {
-        if (params.web.enabled == false) {
-            return [];
+        catch {
+            names = [];
         }
-        return [{
-                variable: "ACTIONS",
-                description: "Web actions",
-                content: `Web Actions:
-Fetch info from the internet:
-@web-fetch <url>
-Search on the internet:
-@web-search <query>
-For many short search results:
-@web-wide-search <query>
-For many long search results:
-@web-deep-search <query>`
-            }];
+        const result = [];
+        let baseFound = false;
+        for (const name of names) {
+            if (before.has(name)) {
+                continue;
+            }
+            if (name == base) {
+                baseFound = true;
+                continue;
+            }
+            if (name.endsWith(".input.png")) {
+                continue;
+            }
+            if (/\.(png|jpe?g|webp)$/i.test(name) == false) {
+                continue;
+            }
+            result.push(name);
+        }
+        result.sort();
+        if (baseFound) {
+            result.unshift(base);
+        }
+        else if (result.length == 0 && NodeUtil.fs.existsSync(outputPath)) {
+            result.push(base);
+        }
+        return result.map(name => NodeUtil.getPath(directory, name));
     }
-    WebWorkshop.getPromptParts = getPromptParts;
-    async function fetchAction(params, entry, args) {
-        return WebService.fetch({ ...params.web, maxLength: 8000 }, args);
+    function parseProgress(text) {
+        let percentage = null;
+        let match;
+        const percentPattern = /(\d+(?:\.\d+)?)\s*%/g;
+        while (match = percentPattern.exec(text)) {
+            percentage = parseFloat(match[1]);
+        }
+        if (percentage == null) {
+            const stepPattern = /(\d+)\s*\/\s*(\d+)/g;
+            while (match = stepPattern.exec(text)) {
+                const value = parseInt(match[1]);
+                const total = parseInt(match[2]);
+                if (total && value <= total) {
+                    percentage = value / total * 100;
+                }
+            }
+        }
+        if (percentage == null) {
+            return null;
+        }
+        return Math.max(0, Math.min(100, percentage));
     }
-    WebWorkshop.fetchAction = fetchAction;
-    async function searchAction(params, entry, args) {
-        return WebService.search({ ...params.web, maxCount: 8, maxLength: 2000 }, args);
+    function convertLoRATo(param) {
+        return { file: param.file, weight: param.weight };
     }
-    WebWorkshop.searchAction = searchAction;
-    async function wideSearchAction(params, entry, args) {
-        return WebService.search({ ...params.web, maxCount: 32, maxLength: 500 }, args);
+    function convertLoRAFrom(param) {
+        return { file: param.file, weight: param.weight };
     }
-    WebWorkshop.wideSearchAction = wideSearchAction;
-    async function deepSearchAction(params, entry, args) {
-        return WebService.search({ ...params.web, maxCount: 32, maxLength: 5000 }, args);
+    function convertControlTo(param) {
+        return {
+            file: param.file,
+            weight: param.weight,
+            controlImportance: param.priority ?? "balanced",
+            guidanceStart: param.start ?? 0,
+            guidanceEnd: param.end ?? 1,
+            noPrompt: false,
+            downSamplingRate: 1,
+            globalAveragePooling: false,
+            inputOverride: param.inputOverride ?? "",
+            targetBlocks: param.targetBlocks ?? []
+        };
     }
-    WebWorkshop.deepSearchAction = deepSearchAction;
-})(WebWorkshop || (WebWorkshop = {}));
+    function convertControlFrom(param) {
+        return {
+            file: param.file,
+            weight: param.weight,
+            priority: param.controlImportance,
+            start: param.guidanceStart,
+            end: param.guidanceEnd,
+            inputOverride: param.inputOverride,
+            targetBlocks: param.targetBlocks
+        };
+    }
+})(DTCLIAdapter || (DTCLIAdapter = {}));
+var StabilityAdapter;
+(function (StabilityAdapter) {
+    const defaultAPIHost = "https://api.stability.ai";
+    const generationEndpoint = "/v2beta/stable-image/generate/core";
+    const aspectRatios = [
+        { name: "21:9", width: 1792, height: 768 },
+        { name: "16:9", width: 1536, height: 864 },
+        { name: "3:2", width: 1536, height: 1024 },
+        { name: "5:4", width: 1280, height: 1024 },
+        { name: "1:1", width: 1216, height: 1216 },
+        { name: "4:5", width: 1024, height: 1280 },
+        { name: "2:3", width: 1024, height: 1536 },
+        { name: "9:16", width: 864, height: 1536 },
+        { name: "9:21", width: 768, height: 1792 }
+    ];
+    function convertTo(params) {
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            prompt: params.positivePrompt,
+            negative_prompt: params.negativePrompt,
+            aspect_ratio: getAspectRatio(params.width, params.height),
+            seed: params.seed,
+            style_preset: params.stylePreset,
+            output_format: "png"
+        };
+    }
+    StabilityAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: data.prompt ?? "",
+            negativePrompt: data.negative_prompt ?? "",
+            seed: data.seed,
+            stylePreset: data.style_preset
+        };
+        if (data.aspect_ratio) {
+            const aspectRatio = findAspectRatio(data.aspect_ratio);
+            result.width = aspectRatio.width;
+            result.height = aspectRatio.height;
+        }
+        return result;
+    }
+    StabilityAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    StabilityAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("Stability API key is missing");
+        }
+        const form = new FormData();
+        form.append("prompt", data.prompt ?? "");
+        form.append("aspect_ratio", data.aspect_ratio ?? "1:1");
+        form.append("output_format", data.output_format ?? "png");
+        if (data.negative_prompt) {
+            form.append("negative_prompt", data.negative_prompt);
+        }
+        if (data.seed != null) {
+            form.append("seed", String(data.seed));
+        }
+        if (data.style_preset) {
+            form.append("style_preset", data.style_preset);
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const response = await fetch(`${host}${generationEndpoint}`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${data.APIKey}`,
+                Accept: "image/*"
+            },
+            body: form,
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`Stability API error ${response.status}:`, errorText);
+            throw new Error(`Stability API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const buffer = Buffer.from(await response.arrayBuffer());
+        await NodeUtil.writeFilePromise(outputPath, buffer);
+        return [buffer.toString("base64")];
+    }
+    StabilityAdapter.generate = generate;
+    function getAspectRatio(width, height) {
+        if (width && height) {
+            const ratio = width / height;
+            let closest = aspectRatios[4];
+            let closestGap = Math.abs(ratio - closest.width / closest.height);
+            for (const aspectRatio of aspectRatios) {
+                const gap = Math.abs(ratio - aspectRatio.width / aspectRatio.height);
+                if (gap < closestGap) {
+                    closest = aspectRatio;
+                    closestGap = gap;
+                }
+            }
+            return closest.name;
+        }
+        return "1:1";
+    }
+    function findAspectRatio(name) {
+        for (const aspectRatio of aspectRatios) {
+            if (aspectRatio.name == name) {
+                return aspectRatio;
+            }
+        }
+        return aspectRatios[4];
+    }
+})(StabilityAdapter || (StabilityAdapter = {}));
+var ReplicateAdapter;
+(function (ReplicateAdapter) {
+    const defaultAPIHost = "https://api.replicate.com";
+    const defaultUpscaleModel = "nightmareai/real-esrgan";
+    function convertTo(params) {
+        const input = {
+            prompt: params.positivePrompt,
+            width: params.width,
+            height: params.height,
+            seed: params.seed,
+            num_outputs: params.batchCount,
+            num_inference_steps: params.steps,
+            guidance_scale: params.cfg
+        };
+        if (params.negativePrompt) {
+            input.negative_prompt = params.negativePrompt;
+        }
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            model: params.model,
+            input
+        };
+    }
+    ReplicateAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const input = data.input ?? {};
+        return {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: input.prompt ?? "",
+            negativePrompt: input.negative_prompt ?? "",
+            width: input.width,
+            height: input.height,
+            seed: input.seed,
+            batchCount: input.num_outputs,
+            steps: input.num_inference_steps,
+            cfg: input.guidance_scale,
+            model: data.model
+        };
+    }
+    ReplicateAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    ReplicateAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("Replicate API key is missing");
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const prediction = await createPrediction(host, data.APIKey, data.model, data.input, signal);
+        const output = await waitForPrediction(host, data.APIKey, prediction, signal);
+        const urls = getOutputUrls(output);
+        const images = [];
+        for (const url of urls) {
+            const buffer = await downloadImage(url, data.APIKey, signal);
+            images.push(buffer.toString("base64"));
+        }
+        if (images.length == 0) {
+            throw new Error("Replicate returned no images");
+        }
+        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        return images;
+    }
+    ReplicateAdapter.generate = generate;
+    async function listModels(params) {
+        return [defaultUpscaleModel, "jingyunliang/swinir"];
+    }
+    ReplicateAdapter.listModels = listModels;
+    async function upscale(params, inputPath, outputPath, onProgress) {
+        if (!params.APIKey) {
+            throw new Error("Replicate API key is missing");
+        }
+        const host = params.APIHost || defaultAPIHost;
+        const model = params.model || defaultUpscaleModel;
+        const image = NodeUtil.readFileSync(inputPath).toString("base64");
+        const input = { image: `data:${getMime(image)};base64,${image}` };
+        const prediction = await createPrediction(host, params.APIKey, model, input, null);
+        const output = await waitForPrediction(host, params.APIKey, prediction, null);
+        const urls = getOutputUrls(output);
+        if (urls.length == 0) {
+            throw new Error("Replicate returned no images");
+        }
+        const buffer = await downloadImage(urls[0], params.APIKey, null);
+        await NodeUtil.writeFilePromise(outputPath, buffer);
+        if (onProgress) {
+            onProgress(100);
+        }
+        return buffer.toString("base64");
+    }
+    ReplicateAdapter.upscale = upscale;
+    async function createPrediction(host, APIKey, model, input, signal) {
+        if (!model) {
+            throw new Error("Replicate model is missing");
+        }
+        const headers = {
+            Authorization: `Bearer ${APIKey}`,
+            "Content-Type": "application/json",
+            Prefer: "wait"
+        };
+        let url;
+        let body;
+        if (model.includes("/") && model.includes(":") == false) {
+            url = `${host}/v1/models/${model}/predictions`;
+            body = { input };
+        }
+        else {
+            url = `${host}/v1/predictions`;
+            body = { version: model, input };
+        }
+        const response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal
+        });
+        return await readPredictionResponse(response);
+    }
+    async function getPrediction(host, APIKey, predictionID, signal) {
+        const response = await fetch(`${host}/v1/predictions/${predictionID}`, {
+            headers: {
+                Authorization: `Bearer ${APIKey}`
+            },
+            signal
+        });
+        return await readPredictionResponse(response);
+    }
+    async function readPredictionResponse(response) {
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`Replicate API error ${response.status}:`, errorText);
+            throw new Error(`Replicate API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        return await response.json();
+    }
+    async function waitForPrediction(host, APIKey, prediction, signal) {
+        let current = prediction;
+        try {
+            while (current.status == "starting" || current.status == "processing") {
+                if (signal && signal.aborted) {
+                    throw new Error("Generation aborted");
+                }
+                await delay(1000);
+                current = await getPrediction(host, APIKey, current.id, signal);
+            }
+        }
+        catch (error) {
+            if (signal && signal.aborted) {
+                try {
+                    await cancelPrediction(host, APIKey, current.id);
+                }
+                catch {
+                }
+                throw new Error("Generation aborted");
+            }
+            throw error;
+        }
+        if (current.status == "failed") {
+            throw new Error(`Replicate prediction failed: ${current.error}`);
+        }
+        if (current.status == "canceled") {
+            throw new Error("Replicate prediction canceled");
+        }
+        if (current.status != "succeeded") {
+            throw new Error(`Replicate prediction ended with status ${current.status}`);
+        }
+        return current.output;
+    }
+    async function cancelPrediction(host, APIKey, predictionID) {
+        await fetch(`${host}/v1/predictions/${predictionID}/cancel`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${APIKey}`
+            }
+        });
+    }
+    async function downloadImage(url, APIKey, signal) {
+        const response = await fetch(url, {
+            headers: {
+                Authorization: `Bearer ${APIKey}`
+            },
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            throw new Error(`Replicate image download returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        return Buffer.from(await response.arrayBuffer());
+    }
+    function getOutputUrls(output) {
+        if (typeof output == "string") {
+            return [output];
+        }
+        const result = [];
+        if (Array.isArray(output)) {
+            for (const item of output) {
+                if (typeof item == "string") {
+                    result.push(item);
+                }
+            }
+        }
+        else if (output && typeof output.url == "string") {
+            result.push(output.url);
+        }
+        return result;
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+    function delay(milliseconds) {
+        return new Promise(resolve => setTimeout(resolve, milliseconds));
+    }
+})(ReplicateAdapter || (ReplicateAdapter = {}));
+var SANAAdapter;
+(function (SANAAdapter) {
+    const defaultScript = "/Volumes/data/Code-Palaes/OTHER/SANA/SANA.py";
+    function convertTo(params) {
+        return {
+            APITool: params.APITool,
+            prompt: params.positivePrompt,
+            model: params.model || "base",
+            width: params.width,
+            height: params.height,
+            steps: params.steps,
+            guidanceScale: params.cfg,
+            seed: params.seed
+        };
+    }
+    SANAAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        return {
+            APIType: "",
+            APIHost: "",
+            APITool: data.APITool ?? "",
+            positivePrompt: data.prompt ?? "",
+            model: data.model,
+            width: data.width,
+            height: data.height,
+            steps: data.steps,
+            cfg: data.guidanceScale,
+            seed: data.seed,
+            batchCount: 1
+        };
+    }
+    SANAAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    SANAAdapter.parse = parse;
+    async function generate(data, outputPath, signal, onProgress) {
+        if (!data.prompt) {
+            throw new Error("SANA prompt is missing");
+        }
+        if (signal && signal.aborted) {
+            throw new Error("Generation aborted");
+        }
+        const script = resolveScript(data.APITool);
+        const python = resolvePython(script);
+        const env = createEnv(script);
+        const args = [
+            script,
+            "--prompt", data.prompt,
+            "--model", data.model || "base",
+            "--width", String(data.width ?? 1024),
+            "--height", String(data.height ?? 1024),
+            "--steps", String(data.steps ?? 20),
+            "--guidance-scale", String(data.guidanceScale ?? 4.5),
+            "--seed", String(data.seed ?? 42),
+            "--output", outputPath
+        ];
+        if (process.platform == "darwin") {
+            args.push("--device", "mps");
+        }
+        if (onProgress) {
+            onProgress(0);
+        }
+        await spawn(python, args, script, env, signal);
+        if (NodeUtil.fs.existsSync(outputPath) == false) {
+            throw new Error(`SANA output file not found: ${outputPath}`);
+        }
+        if (onProgress) {
+            onProgress(100);
+        }
+        const buffer = NodeUtil.readFileSync(outputPath);
+        return [buffer.toString("base64")];
+    }
+    SANAAdapter.generate = generate;
+    function resolveScript(tool) {
+        if (tool && tool.endsWith(".py") && NodeUtil.fs.existsSync(tool)) {
+            return tool;
+        }
+        return defaultScript;
+    }
+    function resolvePython(script) {
+        const candidate = NodeUtil.getPath(NodeUtil.path.dirname(script), ".venv", "bin", "python");
+        if (NodeUtil.fs.existsSync(candidate)) {
+            return candidate;
+        }
+        return "python3";
+    }
+    function createEnv(script) {
+        const basePath = NodeUtil.path.dirname(script);
+        for (const name of ["hf", ".hf"]) {
+            const hfPath = NodeUtil.getPath(basePath, name);
+            if (NodeUtil.fs.existsSync(hfPath)) {
+                return { ...process.env, HF_HOME: hfPath };
+            }
+        }
+        return process.env;
+    }
+    function spawn(command, args, script, env, signal) {
+        const child = NodeUtil.process.spawn(command, args, { cwd: NodeUtil.path.dirname(script), env });
+        return new Promise((resolve, reject) => {
+            let stdout = "";
+            let stderr = "";
+            const abortCallback = () => child.kill();
+            if (signal) {
+                signal.addEventListener("abort", abortCallback);
+            }
+            child.stdout.on("data", data => {
+                const text = data.toString();
+                stdout += text;
+                process.stdout.write(text);
+            });
+            child.stderr.on("data", data => {
+                const text = data.toString();
+                stderr += text;
+                process.stderr.write(text);
+            });
+            child.on("close", code => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                if (signal && signal.aborted) {
+                    reject(new Error("Generation aborted"));
+                }
+                else if (code) {
+                    reject(new Error(`SANA failed with code ${code}: ${stderr}`));
+                }
+                else {
+                    resolve(stdout);
+                }
+            });
+            child.on("error", error => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                reject(error);
+            });
+        });
+    }
+})(SANAAdapter || (SANAAdapter = {}));
+var ImageGenService;
+(function (ImageGenService) {
+    const adapters = {
+        "default": DTCLIAdapter,
+        "dtcli": DTCLIAdapter,
+        "cli": DTCLIAdapter,
+        "dthttp": DTHTTPAdapter,
+        "http": DTHTTPAdapter,
+        "stability": StabilityAdapter,
+        "stableimage": StabilityAdapter,
+        "di": DIAdapter,
+        "deepinfra": DIAdapter,
+        "replicate": ReplicateAdapter,
+        "sana": SANAAdapter
+    };
+    ImageGenService.defaults = {
+        APIType: "default",
+        APIHost: null,
+        APITool: "draw-things-cli",
+        modelsFolder: null,
+        inputMode: "path",
+        inputImage: null,
+        positivePrompt: "",
+        negativePrompt: "",
+        batchCount: 1,
+        seed: 0,
+        seedMode: "Scale Alike",
+        refinerStart: 0.5,
+        loras: [],
+        controls: [],
+        sampler: "DPM++ 2M Karras",
+        steps: 20,
+        cfg: 5,
+        shift: 1,
+        sss: 0.3,
+        strength: 0.5,
+        width: 768,
+        height: 512,
+        hiRes: false,
+        hiResWidth: 1152,
+        hiResHeight: 768,
+        hiResStrength: 0.5,
+        tiled: false,
+        tileSize: 768,
+        tileOverlap: 256,
+        customSizeEmbed: false,
+        originalWidth: 768,
+        originalHeight: 512,
+        targetWidth: 768,
+        targetHeight: 512,
+        negativeWidth: 768,
+        negativeHeight: 512
+    };
+    function normalize(params) {
+        const result = { ...ImageGenService.defaults, ...params };
+        result.hiResWidth = params.hiResWidth ?? result.width;
+        result.hiResHeight = params.hiResHeight ?? result.height;
+        result.originalWidth = params.originalWidth ?? result.width;
+        result.originalHeight = params.originalHeight ?? result.height;
+        result.targetWidth = params.targetWidth ?? result.width;
+        result.targetHeight = params.targetHeight ?? result.height;
+        result.negativeWidth = params.negativeWidth ?? result.width;
+        result.negativeHeight = params.negativeHeight ?? result.height;
+        result.tileSize = params.tileSize ?? ImageGenService.defaults.tileSize;
+        result.tileOverlap = params.tileOverlap ?? ImageGenService.defaults.tileOverlap;
+        if (result.hiRes) {
+            const width = Math.min(result.width, result.hiResWidth);
+            const height = Math.min(result.height, result.hiResHeight);
+            result.hiResWidth = Math.max(result.width, result.hiResWidth);
+            result.hiResHeight = Math.max(result.height, result.hiResHeight);
+            result.width = width;
+            result.height = height;
+        }
+        return result;
+    }
+    ImageGenService.normalize = normalize;
+    async function generate(params, outputPath, signal, onProgress) {
+        const adapter = adapters[params.APIType] ?? adapters["default"];
+        const converted = adapter.convertTo(normalize(params));
+        return adapter.generate(converted, outputPath, signal, onProgress);
+    }
+    ImageGenService.generate = generate;
+    function parse(APIType, data) {
+        const adapter = adapters[APIType] ?? adapters["default"];
+        return adapter.convertFrom(adapter.parse(data));
+    }
+    ImageGenService.parse = parse;
+})(ImageGenService || (ImageGenService = {}));
+var ImageGenUtil;
+(function (ImageGenUtil) {
+    const drawThingsModels = SettingsUtil.getLocation("/ThinkTank/Prisms/Models/DrawThings");
+    const imageGenerateDefaults = {
+        model: "z_image_turbo_1.0_q6p.ckpt",
+        steps: 5,
+        width: 1152,
+        height: 768,
+        sampler: "UniPC Trailing",
+        cfg: 1,
+        shift: 3,
+        sss: 0.3
+    };
+    const prismsGenerateDefaults = {
+        positivePrompt: "",
+        negativePrompt: "",
+        model: "z_image_turbo_1.0_q6p.ckpt",
+        refinerModel: null,
+        refinerStart: 0.5,
+        loras: [],
+        controls: [],
+        sampler: "UniPC Trailing",
+        steps: 5,
+        CFG: 1,
+        shift: 3,
+        SSS: 0.3,
+        strength: 1,
+        fixColors: false,
+        fixContrast: false,
+        fixRadius: 1,
+        width: 1152,
+        height: 768,
+        hiRes: false,
+        hiResWidth: 1152,
+        hiResHeight: 768,
+        hiResStrength: 0.5,
+        tiling: false,
+        tilingSize: 768,
+        tilingOverlap: 256,
+        customSizeEmbed: false,
+        originalWidth: 1152,
+        originalHeight: 768,
+        targetWidth: 1152,
+        targetHeight: 768,
+        negativeWidth: 1152,
+        negativeHeight: 768
+    };
+    async function generateAction(params, entry, args) {
+        const { values, prompt } = parseGenerateArgs(args);
+        if (prompt == "") {
+            return reportEntry("image-generate", "prompt missing");
+        }
+        const model = values.model || imageGenerateDefaults.model;
+        const steps = parseInt(values.steps) || imageGenerateDefaults.steps;
+        const width = parseInt(values.width) || imageGenerateDefaults.width;
+        const height = parseInt(values.height) || imageGenerateDefaults.height;
+        const outputPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `image-generate-${Date.now()}-${Math.floor(Math.random() * 100000)}.png`);
+        params.handler.streamInfo("Generating image:");
+        let images;
+        try {
+            images = await ImageGenService.generate({
+                ...ImageGenService.defaults,
+                APITool: "draw-things-cli",
+                modelsFolder: drawThingsModels,
+                positivePrompt: prompt,
+                model,
+                steps,
+                width,
+                height,
+                sampler: imageGenerateDefaults.sampler,
+                cfg: imageGenerateDefaults.cfg,
+                shift: imageGenerateDefaults.shift,
+                sss: imageGenerateDefaults.sss,
+                strength: 1
+            }, outputPath);
+        }
+        catch (error) {
+            console.warn(error);
+            images = [];
+        }
+        await removeTemporaryImage(outputPath);
+        if (images.length == 0) {
+            return reportEntry("image-generate", "generation failed");
+        }
+        return catalogImage(images[0], prompt);
+    }
+    ImageGenUtil.generateAction = generateAction;
+    async function prismsGenerateAction(params, entry, args) {
+        const firstLine = (entry.content ?? "").split("\n")[0].trim();
+        if (firstLine.match(/^@prisms-generate(?:[\t ]|$)/) == null) {
+            return reportEntry("prisms-generate", "@prisms-generate works only on the first line of a message");
+        }
+        const parts = (args ?? "").trim().split(/\s+/);
+        const project = parts[0];
+        if (project == "") {
+            return reportEntry("prisms-generate", "project name missing");
+        }
+        const lines = (entry.content ?? "").split("\n");
+        const combinedPrompt = [parts.slice(1).join(" "), ...lines.slice(1)].join("\n").trim();
+        if (combinedPrompt == "") {
+            return reportEntry("prisms-generate", "prompt missing");
+        }
+        const baseURL = getPrismsBaseURL(params.image);
+        try {
+            const result = await fetchData(`${baseURL}/api/generate`, "POST", CTJSON, {
+                project,
+                taskData: { ...prismsGenerateDefaults },
+                combinedPrompt,
+                sources: [],
+                batchCount: 1
+            });
+            const entries = result?.entries ?? [];
+            if (entries.length == 0) {
+                return reportEntry("prisms-generate", "generation not queued");
+            }
+            const ID = entries[0].ID;
+            startPrismsPolling(params.chatID, baseURL, project, ID);
+            return reportEntry("prisms-generate", `queued generating ${ID} in ${project}`);
+        }
+        catch (error) {
+            console.warn(error);
+            return reportEntry("prisms-generate", "prisms server unavailable");
+        }
+    }
+    ImageGenUtil.prismsGenerateAction = prismsGenerateAction;
+    async function prismsCheckAction(params, entry, args) {
+        const parts = (args ?? "").trim().split(/\s+/);
+        const project = parts[0];
+        const ID = parseInt(parts[1]);
+        if (project == "" || isNaN(ID)) {
+            return reportEntry("prisms-check", "project name or image id missing");
+        }
+        const baseURL = getPrismsBaseURL(params.image);
+        try {
+            const state = await readPrismsState(baseURL, project, ID);
+            return reportEntry("prisms-check", formatPrismsState(state));
+        }
+        catch (error) {
+            console.warn(error);
+            return reportEntry("prisms-check", "error");
+        }
+    }
+    ImageGenUtil.prismsCheckAction = prismsCheckAction;
+    function parseGenerateArgs(args) {
+        const values = {};
+        let rest = (args ?? "").trim();
+        while (true) {
+            const match = rest.match(/^\[?([A-Za-z]+)=([^\s\]]+)\]?[\t ]*/);
+            if (match == null) {
+                break;
+            }
+            values[match[1]] = match[2];
+            rest = rest.slice(match[0].length);
+        }
+        return { values, prompt: rest.trim() };
+    }
+    function getPrismsBaseURL(settings) {
+        const host = settings?.prismsHost || "127.0.0.1";
+        const port = Number(settings?.prismsPort) || agoraPort + 1;
+        return `http://${host}:${port}`;
+    }
+    async function readPrismsState(baseURL, project, ID) {
+        const result = await fetchData(`${baseURL}/api/get-task-states`, "POST", CTJSON, { project, IDs: [ID] });
+        return result?.[0] ?? null;
+    }
+    function formatPrismsState(state) {
+        if (state == null) {
+            return "error";
+        }
+        if (state.status == "pending") {
+            return "waiting";
+        }
+        if (state.status == "ongoing") {
+            return `${(state.seconds ?? 0).toFixed(0)} seconds – ${(state.percentage ?? 0).toFixed(0)} %`;
+        }
+        if (state.status == "done") {
+            return "done";
+        }
+        return "error";
+    }
+    function startPrismsPolling(chatID, baseURL, project, ID) {
+        pollPrismsGeneration(chatID, baseURL, project, ID).catch(error => console.warn(error));
+    }
+    async function pollPrismsGeneration(chatID, baseURL, project, ID) {
+        while (true) {
+            await waitForPoll(1000);
+            const state = await readPrismsState(baseURL, project, ID).catch(() => null);
+            if (state == null || state.status == "error") {
+                await deliverPrismsMessage(chatID, `image ${ID} error in ${project}`);
+                return;
+            }
+            if (state.status == "done") {
+                const delivered = await deliverPrismsImage(chatID, baseURL, project, ID);
+                if (delivered == false) {
+                    await deliverPrismsMessage(chatID, `image ${ID} error in ${project}`);
+                }
+                return;
+            }
+        }
+    }
+    async function deliverPrismsImage(chatID, baseURL, project, ID) {
+        let entry;
+        let data;
+        try {
+            entry = await readPrismsEntry(baseURL, project, ID);
+            if (entry == null || entry.imageName == null) {
+                return false;
+            }
+            data = await readPrismsImage(baseURL, project, entry.imageName);
+        }
+        catch (error) {
+            console.warn(error);
+            return false;
+        }
+        const description = entry.taskData?.prompt ?? "";
+        const imageEntry = await catalogImage(data, description);
+        const messageEntry = { type: "message", time: Date.now(), role: "env", name: "prisms-generate", content: `image ${ID} done in ${project}` };
+        const lock = await Mutex.lock(chatID);
+        try {
+            const handler = new AgoraStreamer(`${chatID}.prisms`, null);
+            try {
+                const params = await ParamsUtil.getCombinedParams(chatID, handler);
+                await ContextUtil.editActive(chatID, Infinity, [messageEntry, imageEntry]);
+                await ChatUtil.editChatSettings(chatID, { updated: messageEntry.time });
+                await ProcessUtil.replyMessage(params);
+            }
+            finally {
+                AgoraStreamer.end(`${chatID}.prisms`);
+            }
+        }
+        finally {
+            lock.release();
+        }
+        return true;
+    }
+    async function deliverPrismsMessage(chatID, content) {
+        const lock = await Mutex.lock(chatID);
+        try {
+            const handler = new AgoraStreamer(`${chatID}.prisms`, null);
+            try {
+                const params = await ParamsUtil.getCombinedParams(chatID, handler);
+                await ProcessUtil.sendMessage(params, "env", "prisms-generate", content, [], []);
+            }
+            finally {
+                AgoraStreamer.end(`${chatID}.prisms`);
+            }
+        }
+        finally {
+            lock.release();
+        }
+    }
+    async function readPrismsEntry(baseURL, project, ID) {
+        const history = await fetchData(`${baseURL}/api/get-history`, "POST", CTJSON, { project });
+        for (const entry of history ?? []) {
+            if (entry.ID == ID) {
+                return entry;
+            }
+        }
+        return null;
+    }
+    async function readPrismsImage(baseURL, project, imageName) {
+        const fileName = (imageName ?? "").split("?")[0];
+        const response = await fetch(`${baseURL}/ui/results/${encodeURIComponent(project)}/${encodeURIComponent(fileName)}`);
+        if (response.ok == false) {
+            throw new Error(`unable to read prisms image ${fileName}`);
+        }
+        const buffer = Buffer.from(await response.arrayBuffer());
+        return buffer.toString("base64");
+    }
+    async function catalogImage(data, description) {
+        const ext = ImageWorkshop.detectExt(data);
+        const parts = await LibraryUtil.nextParts(ImageWorkshop.cataloguePath);
+        const name = `${parts.year}-${parts.month}-${parts.day}-${parts.padded}`;
+        await ImageWorkshop.saveImage(name, ext, data);
+        await LibraryUtil.setEntry(ImageWorkshop.cataloguePath, name, { time: parts.time, ext, title: "", short: description, long: description });
+        return { type: "image", time: Date.now(), name: `${name}.original.${ext}`, content: description };
+    }
+    function waitForPoll(milliseconds) {
+        return new Promise(resolve => setTimeout(resolve, milliseconds));
+    }
+    async function removeTemporaryImage(path) {
+        try {
+            await NodeUtil.removePromise(path, { force: true });
+        }
+        catch {
+        }
+    }
+    function reportEntry(name, content) {
+        return { type: "message", time: Date.now(), role: "env", name, content };
+    }
+})(ImageGenUtil || (ImageGenUtil = {}));
 var ImageWorkshop;
 (function (ImageWorkshop) {
     ImageWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Images");
@@ -3249,7 +4543,9 @@ var ImageWorkshop;
         upload: "describe",
         prompt: "Describe this image, plain text, no formatting.\nUse this template:\n\nTitle: [short title]\nShort: [one line summary]\n[detailed description]",
         convertLargeCommand: "",
-        convertSmallCommand: ""
+        convertSmallCommand: "",
+        prismsHost: "127.0.0.1",
+        prismsPort: null
     };
     function getActions(params) {
         if (params.image.enabled) {
@@ -3257,7 +4553,12 @@ var ImageWorkshop;
                 image: {
                     list: listAction,
                     search: searchAction,
-                    view: viewAction
+                    view: viewAction,
+                    generate: ImageGenUtil.generateAction
+                },
+                prisms: {
+                    generate: ImageGenUtil.prismsGenerateAction,
+                    check: ImageGenUtil.prismsCheckAction
                 }
             };
         }
@@ -3291,7 +4592,13 @@ List stored images:
 Search images by words:
 @image-search <words>
 View an image by name:
-@image-view <name>`
+@image-view <name>
+Generate an image with Draw Things:
+@image-generate [model=<name>] [steps=<count>] [width=<pixels>] [height=<pixels>] <prompt>
+Generate with Prisms – ask user about usage:
+@prisms-generate <projectName>
+Check a Prisms generation:
+@prisms-check <projectName> <imageID>`
             }];
     }
     ImageWorkshop.getPromptParts = getPromptParts;
@@ -3653,720 +4960,6 @@ View an image by name:
     }
     ImageWorkshop.removeFile = removeFile;
 })(ImageWorkshop || (ImageWorkshop = {}));
-var DocumentWorkshop;
-(function (DocumentWorkshop) {
-    DocumentWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Documents");
-    DocumentWorkshop.settingsPath = NodeUtil.getPath(DocumentWorkshop.rootPath, "settings.json");
-    DocumentWorkshop.cataloguePath = NodeUtil.getPath(DocumentWorkshop.rootPath, "catalogue.json");
-    DocumentWorkshop.storagePath = NodeUtil.getPath(DocumentWorkshop.rootPath, "Documents");
-    DocumentWorkshop.defaultSettings = {
-        enabled: true,
-        upload: "describe",
-        prompt: "Describe this document, plain text, no formatting.\nUse this template:\n\nTitle: [short title]\nShort: [one line summary]\n[detailed description]",
-        rawCount: 3,
-        rawLines: 10,
-        rawLength: 200
-    };
-    function getActions(params) {
-        if (params.document.enabled) {
-            return {
-                document: {
-                    list: listAction,
-                    search: searchAction,
-                    read: readAction
-                }
-            };
-        }
-        return {};
-    }
-    DocumentWorkshop.getActions = getActions;
-    async function initialize() {
-        await LibraryUtil.ensure(DocumentWorkshop.rootPath, DocumentWorkshop.defaultSettings);
-        await WorkshopUtil.scheduleEvery("document-main", "1h");
-    }
-    DocumentWorkshop.initialize = initialize;
-    async function readSettings() {
-        return SettingsUtil.read(DocumentWorkshop.settingsPath, DocumentWorkshop.defaultSettings);
-    }
-    DocumentWorkshop.readSettings = readSettings;
-    async function editSettings(overrides) {
-        return SettingsUtil.edit(DocumentWorkshop.settingsPath, overrides, DocumentWorkshop.defaultSettings);
-    }
-    DocumentWorkshop.editSettings = editSettings;
-    async function getPromptParts(params) {
-        if (params.document.enabled == false) {
-            return [];
-        }
-        return [{
-                variable: "ACTIONS",
-                description: "Document actions",
-                content: `Document Actions:
-List stored documents:
-@document-list
-Search documents by words:
-@document-search <words>
-Read a document by name:
-@document-read <name>`
-            }];
-    }
-    DocumentWorkshop.getPromptParts = getPromptParts;
-    async function listAction(params, entry, args) {
-        const catalogueData = await LibraryUtil.readEntries(DocumentWorkshop.cataloguePath);
-        const parts = [];
-        for (const key in catalogueData) {
-            const entry = catalogueData[key];
-            parts.push(`document: ${key} short: ${entry.short}`);
-        }
-        const content = parts.join("\n");
-        return { type: "message", time: Date.now(), role: "env", name: "documents-list", content };
-    }
-    DocumentWorkshop.listAction = listAction;
-    async function searchAction(params, entry, args) {
-        return null;
-    }
-    DocumentWorkshop.searchAction = searchAction;
-    async function readAction(params, entry, args) {
-        const name = args.trim();
-        let key = name;
-        let item = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
-        if (item == null) {
-            key = DocumentWorkshop.parseFileName(name).name;
-            item = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, key);
-        }
-        if (item) {
-            return { type: "document", name: `${key}.${item.ext}`, content: item.long };
-        }
-        return { type: "message", time: Date.now(), role: "env", name: "document-read", content: "missing document" };
-    }
-    DocumentWorkshop.readAction = readAction;
-    async function readDocument(name, ext = null) {
-        if (ext == null) {
-            const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
-            if (entry == null) {
-                return null;
-            }
-            ext = entry.ext;
-        }
-        const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
-        return FileUtil.readTextLocked(documentPath);
-    }
-    DocumentWorkshop.readDocument = readDocument;
-    async function summarizeDocument(params, name) {
-        const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
-        if (entry == null) {
-            return null;
-        }
-        const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${entry.ext}`);
-        const data = await FileUtil.readTextLocked(documentPath);
-        if (data == null) {
-            return null;
-        }
-        const { title, short, long } = await DocumentWorkshop.describeContent(params, data);
-        const result = { ...entry, title, short, long };
-        const newName = LibraryUtil.buildName(entry.time, title);
-        if (newName != name && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, newName) == null) {
-            const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
-            await NodeUtil.renamePromise(documentPath, newPath);
-            await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, name);
-            await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, newName, result);
-            return result;
-        }
-        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, result);
-        return result;
-    }
-    DocumentWorkshop.summarizeDocument = summarizeDocument;
-    async function onWakeUp(params) {
-        const settings = await DocumentWorkshop.readSettings();
-        if (settings.enabled) {
-        }
-    }
-    DocumentWorkshop.onWakeUp = onWakeUp;
-    async function processDocument(params, entry) {
-        const settings = await DocumentWorkshop.readSettings();
-        const { ext, data } = DocumentWorkshop.parseContent(entry.content);
-        if (settings.upload == "raw") {
-            return { ...entry, content: data };
-        }
-        const parts = await LibraryUtil.nextParts(DocumentWorkshop.cataloguePath);
-        const name = `${parts.year}-${parts.month}-${parts.day}-${parts.padded}`;
-        const time = parts.time;
-        if (settings.upload == "save") {
-            const long = TextUtil.shortifyTextNicely(data, settings.rawLines, settings.rawLength);
-            const short = "An uploaded document.";
-            await DocumentWorkshop.saveDocument(name, ext, data);
-            await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short, long });
-            return { type: "document", name: `${name}.${ext}`, content: long };
-        }
-        params.handler.streamInfo("Describing document:");
-        const { title, short, long } = await describeContent(params, data);
-        const base = `${name}-${title}`;
-        await DocumentWorkshop.saveDocument(base, ext, data);
-        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, base, { time, ext, title, short, long });
-        return { type: "document", name: `${base}.${ext}`, content: long };
-    }
-    DocumentWorkshop.processDocument = processDocument;
-    async function convertArkDocument(params, entry, template, needsDocument) {
-        if (entry.name == "raw") {
-            if (needsDocument) {
-                return { role: "user", content: ContextUtil.entryToText(entry, template) };
-            }
-            return { role: "user", content: ContextUtil.entryToText({ ...entry, content: "" }, template) };
-        }
-        let content = entry.content;
-        if (needsDocument) {
-            const file = DocumentWorkshop.parseFileName(entry.name);
-            const full = await DocumentWorkshop.readDocument(file.name, file.ext);
-            if (full != null) {
-                content = full;
-            }
-        }
-        return { role: "user", content: ContextUtil.entryToText({ ...entry, content }, template) };
-    }
-    DocumentWorkshop.convertArkDocument = convertArkDocument;
-    function parseContent(content) {
-        const match = content.match(/^ext=([^\n]+)\ndata=([\s\S]+)/);
-        if (match) {
-            return { ext: match[1], data: match[2] };
-        }
-        return { ext: "txt", data: content };
-    }
-    DocumentWorkshop.parseContent = parseContent;
-    async function saveDocument(name, ext, data) {
-        await NodeUtil.makeDirPromise(DocumentWorkshop.storagePath, { recursive: true });
-        const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
-        await FileUtil.writeTextLocked(documentPath, data);
-    }
-    DocumentWorkshop.saveDocument = saveDocument;
-    async function describeContent(params, data) {
-        const values = await DocumentWorkshop.generateDescription(params, data);
-        const title = resolveName(values.title) || "Untitled";
-        const short = values.short || "An uploaded document.";
-        const long = values.long.trim();
-        return { title, short, long };
-    }
-    DocumentWorkshop.describeContent = describeContent;
-    function parseFileName(fileName) {
-        const dot = (fileName ?? "").lastIndexOf(".");
-        if (dot < 0) {
-            return { name: fileName, ext: null };
-        }
-        return { name: fileName.slice(0, dot), ext: fileName.slice(dot + 1) };
-    }
-    DocumentWorkshop.parseFileName = parseFileName;
-    function resolveName(name) {
-        const words = (name ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-        const joined = words.join("-");
-        if (joined.length <= 80) {
-            return joined;
-        }
-        const cut = joined.slice(0, 80);
-        const lastDash = cut.lastIndexOf("-");
-        return lastDash < 0 ? cut : cut.slice(0, lastDash);
-    }
-    DocumentWorkshop.resolveName = resolveName;
-    async function generateDescription(params, data) {
-        const prompt = params.document.prompt;
-        const context = [{ role: "user", content: data }];
-        const model = ModelUtil.resolve(params, params.generate.smallModel);
-        const fields = {
-            title: { name: "Title", description: "short title" },
-            short: { name: "Short", description: "one line summary" },
-            long: { name: null, description: "detailed description of the document" }
-        };
-        return GenerateUtil.generateFields(params, model, prompt, context, fields);
-    }
-    DocumentWorkshop.generateDescription = generateDescription;
-    async function listDocuments() {
-        const catalogueData = await LibraryUtil.readEntries(DocumentWorkshop.cataloguePath);
-        const result = [];
-        for (const name in catalogueData) {
-            result.push({ name, ext: catalogueData[name].ext ?? "md" });
-        }
-        result.sort((a, b) => a.name < b.name ? -1 : 1);
-        return result;
-    }
-    DocumentWorkshop.listDocuments = listDocuments;
-    async function readCatalogueEntry(name) {
-        return LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
-    }
-    DocumentWorkshop.readCatalogueEntry = readCatalogueEntry;
-    async function writeCatalogueEntry(name, entry) {
-        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, entry);
-        return entry;
-    }
-    DocumentWorkshop.writeCatalogueEntry = writeCatalogueEntry;
-    async function writeDocument(name, ext, content) {
-        await DocumentWorkshop.saveDocument(name, ext, content);
-        return content;
-    }
-    DocumentWorkshop.writeDocument = writeDocument;
-    async function createDocument() {
-        const { year, month, day, time, padded } = await LibraryUtil.nextParts(DocumentWorkshop.cataloguePath);
-        const name = `${year}-${month}-${day}-${padded}`;
-        const ext = "md";
-        await DocumentWorkshop.saveDocument(name, ext, "");
-        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short: "", long: "" });
-        return { name, ext };
-    }
-    DocumentWorkshop.createDocument = createDocument;
-    async function renameDocument(oldName, newName) {
-        const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, oldName);
-        if (entry == null) {
-            return null;
-        }
-        const dot = newName.lastIndexOf(".");
-        const typed = dot > 0 ? newName.slice(0, dot) : newName;
-        const ext = dot > 0 ? newName.slice(dot + 1) : entry.ext;
-        const name = LibraryUtil.buildName(entry.time, typed);
-        if (name != oldName && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name)) {
-            return null;
-        }
-        const oldPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${oldName}.${entry.ext}`);
-        const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
-        await NodeUtil.renamePromise(oldPath, newPath);
-        await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, oldName);
-        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { ...entry, ext });
-        return { name, ext };
-    }
-    DocumentWorkshop.renameDocument = renameDocument;
-    async function uploadDocument(ext, data) {
-        const { year, month, day, time, padded } = await LibraryUtil.nextParts(DocumentWorkshop.cataloguePath);
-        const name = `${year}-${month}-${day}-${padded}`;
-        await DocumentWorkshop.saveDocument(name, ext, data);
-        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short: "", long: "" });
-        return { name, ext };
-    }
-    DocumentWorkshop.uploadDocument = uploadDocument;
-    async function removeDocument(name) {
-        const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
-        if (entry) {
-            try {
-                await NodeUtil.removePromise(NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${entry.ext}`));
-            }
-            catch {
-            }
-        }
-        await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, name);
-        return name;
-    }
-    DocumentWorkshop.removeDocument = removeDocument;
-})(DocumentWorkshop || (DocumentWorkshop = {}));
-var TODOWorkshop;
-(function (TODOWorkshop) {
-    TODOWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/TODOs");
-    TODOWorkshop.settingsPath = NodeUtil.getPath(TODOWorkshop.rootPath, "settings.json");
-    TODOWorkshop.defaultSettings = {
-        enabled: true,
-        lastIndex: 0
-    };
-    function getActions(params) {
-        if (params.todo.enabled) {
-            return {
-                todo: {
-                    add: TODOWorkshop.addAction,
-                    list: TODOWorkshop.listAction,
-                    cats: TODOWorkshop.catsAction,
-                    done: TODOWorkshop.doneAction,
-                    edit: TODOWorkshop.editAction,
-                    remove: TODOWorkshop.removeAction,
-                    remind: TODOWorkshop.remindAction,
-                    cancel: TODOWorkshop.cancelAction
-                }
-            };
-        }
-        return {};
-    }
-    TODOWorkshop.getActions = getActions;
-    async function initialize() {
-        await NodeUtil.makeDirPromise(TODOWorkshop.rootPath, { recursive: true });
-        await SettingsUtil.ensure(TODOWorkshop.settingsPath, TODOWorkshop.defaultSettings);
-    }
-    TODOWorkshop.initialize = initialize;
-    async function readSettings() {
-        return SettingsUtil.read(TODOWorkshop.settingsPath, TODOWorkshop.defaultSettings);
-    }
-    TODOWorkshop.readSettings = readSettings;
-    async function editSettings(overrides) {
-        return SettingsUtil.edit(TODOWorkshop.settingsPath, overrides, TODOWorkshop.defaultSettings);
-    }
-    TODOWorkshop.editSettings = editSettings;
-    async function getPromptParts(params) {
-        if (params.todo.enabled == false) {
-            return [];
-        }
-        return [{
-                variable: "ACTIONS",
-                description: "TODO actions",
-                content: `TODO Actions:
-Create a TODO:
-@todo-add [cat=name] [due=when] [repeat=every] <text>
-List TODO categories:
-@todo-cats
-List TODOs:
-@todo-list [cat=name] [words]
-Mark a TODO done:
-@todo-done <id>
-Edit a TODO:
-@todo-edit <id> [category=name] [due=when] [repeat=every] [text]
-Remove a TODO:
-@todo-remove <id>
-Schedule a reminder:
-@todo-remind [time=when] [repeat=every] <message>
-Cancel a reminder:
-@todo-cancel <id>`
-            }];
-    }
-    TODOWorkshop.getPromptParts = getPromptParts;
-    async function addAction(params, entry, args) {
-        const fields = { cat: "INBOX", due: null, repeat: null };
-        const text = TextUtil.parseMetaFields((args ?? "").trim(), fields);
-        if (text) {
-            const category = fields.cat;
-            const due = fields.due ? TODOWorkshop.parseDue(fields.due) : null;
-            const repeat = fields.repeat;
-            const todos = await TODOWorkshop.readTodos(category);
-            const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
-            const id = `${year}-${month}-${day}-${padded}`;
-            const todo = { category, text, name: id, due, repeat, done: false };
-            todos.push(todo);
-            await TODOWorkshop.writeTodos(category, todos);
-            return TODOWorkshop.infoEntry(`Created TODO:\n${TODOWorkshop.formatTodo(todo)}`);
-        }
-        return null;
-    }
-    TODOWorkshop.addAction = addAction;
-    async function listAction(params, entry, args) {
-        const fields = { cat: null };
-        const text = TextUtil.parseMetaFields((args ?? "").trim(), fields);
-        const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-        const names = fields.cat ? [fields.cat] : await TODOWorkshop.listCategories();
-        const blocks = [];
-        for (const name of names) {
-            const lines = [];
-            for (const todo of await TODOWorkshop.readTodos(name)) {
-                if (TODOWorkshop.matchesWords(todo, words)) {
-                    lines.push(TODOWorkshop.formatTodo(todo));
-                }
-            }
-            if (lines.length) {
-                blocks.push(`${name}:\n${lines.join("\n")}`);
-            }
-        }
-        if (blocks.length == 0) {
-            return TODOWorkshop.resultEntry("todo-list", "There are no TODOs.");
-        }
-        return TODOWorkshop.resultEntry("todo-list", blocks.join("\n\n"));
-    }
-    TODOWorkshop.listAction = listAction;
-    async function catsAction(params, entry, args) {
-        const categories = await TODOWorkshop.listCategories();
-        if (categories.length == 0) {
-            return TODOWorkshop.resultEntry("todo-cats", "There are no categories.");
-        }
-        return TODOWorkshop.resultEntry("todo-cats", categories.join("\n"));
-    }
-    TODOWorkshop.catsAction = catsAction;
-    async function doneAction(params, entry, args) {
-        const id = (args ?? "").trim();
-        for (const category of await TODOWorkshop.listCategories()) {
-            const todos = await TODOWorkshop.readTodos(category);
-            for (const todo of todos) {
-                if (todo.name == id) {
-                    todo.done = true;
-                    if (todo.repeat && todo.due) {
-                        todos.push(await TODOWorkshop.repeatTodo(todo));
-                    }
-                    await TODOWorkshop.writeTodos(category, todos);
-                    return TODOWorkshop.infoEntry(`Done TODO:\n${TODOWorkshop.formatTodo(todo)}`);
-                }
-            }
-        }
-        return null;
-    }
-    TODOWorkshop.doneAction = doneAction;
-    async function editAction(params, entry, args) {
-        const parts = (args ?? "").trim().split(/[ \t]+/);
-        const id = parts.shift() ?? "";
-        for (const category of await TODOWorkshop.listCategories()) {
-            const todos = await TODOWorkshop.readTodos(category);
-            for (let index = 0; index < todos.length; ++index) {
-                if (todos[index].name == id) {
-                    const todo = todos[index];
-                    const target = TODOWorkshop.editTodo(todo, parts);
-                    if (target && target != category) {
-                        todos.splice(index, 1);
-                        await TODOWorkshop.writeTodos(category, todos);
-                        todo.category = target;
-                        const targetTodos = await TODOWorkshop.readTodos(target);
-                        targetTodos.push(todo);
-                        await TODOWorkshop.writeTodos(target, targetTodos);
-                    }
-                    else {
-                        await TODOWorkshop.writeTodos(category, todos);
-                    }
-                    return TODOWorkshop.infoEntry(`Edited TODO:\n${TODOWorkshop.formatTodo(todo)}`);
-                }
-            }
-        }
-        return null;
-    }
-    TODOWorkshop.editAction = editAction;
-    async function removeAction(params, entry, args) {
-        const id = (args ?? "").trim();
-        for (const category of await TODOWorkshop.listCategories()) {
-            const todos = await TODOWorkshop.readTodos(category);
-            for (let index = 0; index < todos.length; ++index) {
-                if (todos[index].name == id) {
-                    const todo = todos[index];
-                    todos.splice(index, 1);
-                    await TODOWorkshop.writeTodos(category, todos);
-                    return TODOWorkshop.infoEntry(`Removed TODO:\n${TODOWorkshop.formatTodo(todo)}`);
-                }
-            }
-        }
-        return null;
-    }
-    TODOWorkshop.removeAction = removeAction;
-    async function cancelAction(params, entry, args) {
-        const id = (args ?? "").trim();
-        if (id && await WorkshopUtil.removeSchedule(id)) {
-            return TODOWorkshop.infoEntry(`Canceled reminder: ${id}`);
-        }
-        return null;
-    }
-    TODOWorkshop.cancelAction = cancelAction;
-    async function remindAction(params, entry, args) {
-        const fields = { time: "1d", repeat: null };
-        const content = TextUtil.parseMetaFields((args ?? "").trim(), fields);
-        const next = TODOWorkshop.parseDue(fields.time);
-        if (params.chatID && content && next) {
-            const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
-            const id = `${year}-${month}-${day}-${padded}`;
-            let line = `Created reminder:\n- ${content} @id=${id} @due=${next}`;
-            if (fields.repeat) {
-                line += ` @repeat=${fields.repeat}`;
-            }
-            await WorkshopUtil.scheduleAt(id, next, "onRemind", { chatID: params.chatID, content }, fields.repeat);
-            return TODOWorkshop.infoEntry(line);
-        }
-        return null;
-    }
-    TODOWorkshop.remindAction = remindAction;
-    async function onSchedule(params) {
-        const content = await TODOWorkshop.buildDueReport(Date.now());
-        if (content) {
-            await TODOWorkshop.sendReport(params.chatID, content);
-        }
-    }
-    TODOWorkshop.onSchedule = onSchedule;
-    async function onRemind(params) {
-        const content = TODOWorkshop.buildContent([params.content], "");
-        await TODOWorkshop.sendReport(params.chatID, content);
-    }
-    TODOWorkshop.onRemind = onRemind;
-    async function buildDueReport(now) {
-        const today = DateUtil.toLocalDate(now);
-        const twoDays = DateUtil.toLocalDate(now + 2 * 86400000);
-        const sevenDays = DateUtil.toLocalDate(now + 7 * 86400000);
-        const pastDue = [];
-        const dueTwo = [];
-        const dueSeven = [];
-        for (const category of await TODOWorkshop.listCategories()) {
-            for (const todo of await TODOWorkshop.readTodos(category)) {
-                if (todo.done || todo.due == null) {
-                    continue;
-                }
-                const dueDate = todo.due.slice(0, 10);
-                if (dueDate < today) {
-                    pastDue.push(todo);
-                }
-                else if (dueDate <= twoDays) {
-                    dueTwo.push(todo);
-                }
-                else if (dueDate <= sevenDays) {
-                    dueSeven.push(todo);
-                }
-            }
-        }
-        if (pastDue.length == 0 && dueTwo.length == 0 && dueSeven.length == 0) {
-            return "";
-        }
-        const parts = ["Wake up to scheduled TODO check:"];
-        TODOWorkshop.addDueSection(parts, "Past due items:", pastDue);
-        TODOWorkshop.addDueSection(parts, "Due in two days:", dueTwo);
-        TODOWorkshop.addDueSection(parts, "Due in seven days:", dueSeven);
-        return parts.join("\n\n");
-    }
-    TODOWorkshop.buildDueReport = buildDueReport;
-    function addDueSection(parts, title, todos) {
-        if (todos.length == 0) {
-            return;
-        }
-        const lines = [title];
-        for (const todo of todos) {
-            lines.push(TODOWorkshop.formatTodo(todo));
-        }
-        parts.push(lines.join("\n"));
-    }
-    TODOWorkshop.addDueSection = addDueSection;
-    async function sendReport(chatID, content) {
-        const target = await TODOWorkshop.resolveChat(chatID);
-        if (target.chatID == null) {
-            return;
-        }
-        const lock = await Mutex.lock(target.chatID);
-        try {
-            const params = await ParamsUtil.getCombinedParams(target.chatID, new AgoraStreamer(target.chatID, null));
-            await ProcessUtil.sendMessage(params, "env", "todo-report", target.notice + content, [], []);
-        }
-        finally {
-            AgoraStreamer.end(target.chatID);
-            lock.release();
-        }
-    }
-    TODOWorkshop.sendReport = sendReport;
-    async function resolveChat(chatID) {
-        if (await ChatUtil.isChatAvailable(chatID)) {
-            return { chatID, notice: "" };
-        }
-        const settings = await TODOWorkshop.readSettings();
-        const defaultChat = settings.defaultChat;
-        if (await ChatUtil.isChatAvailable(defaultChat)) {
-            return { chatID: defaultChat, notice: `Source chat ${chatID} is unavailable, sending here instead:\n` };
-        }
-        const latestChat = await ChatUtil.latestChat();
-        if (latestChat) {
-            return { chatID: latestChat, notice: `Source chat ${chatID} and default ${defaultChat} are unavailable, sending here instead:\n` };
-        }
-        return { chatID: null, notice: "" };
-    }
-    TODOWorkshop.resolveChat = resolveChat;
-    function categoryPath(category) {
-        return NodeUtil.getPath(TODOWorkshop.rootPath, `${category.replace(/\W+/g, "-")}.txt`);
-    }
-    TODOWorkshop.categoryPath = categoryPath;
-    function resultEntry(name, content) {
-        return { type: "message", time: Date.now(), role: "env", name, content };
-    }
-    TODOWorkshop.resultEntry = resultEntry;
-    function infoEntry(content) {
-        return { type: "message", time: Date.now(), role: "info", name: "todo", content };
-    }
-    TODOWorkshop.infoEntry = infoEntry;
-    async function listCategories() {
-        const result = [];
-        for (const name of await LibraryUtil.listDirectoryEntries(TODOWorkshop.rootPath)) {
-            if (name.endsWith(".txt")) {
-                result.push(name.slice(0, -4));
-            }
-        }
-        return result;
-    }
-    TODOWorkshop.listCategories = listCategories;
-    async function readCategory(category) {
-        return FileUtil.readTextLocked(TODOWorkshop.categoryPath(category));
-    }
-    TODOWorkshop.readCategory = readCategory;
-    async function readTodos(category) {
-        const content = await TODOWorkshop.readCategory(category);
-        const result = [];
-        if (content) {
-            for (const line of content.split("\n")) {
-                const entry = TODOWorkshop.parseTodo(category, line);
-                if (entry) {
-                    result.push(entry);
-                }
-            }
-        }
-        return result;
-    }
-    TODOWorkshop.readTodos = readTodos;
-    async function writeTodos(category, todos) {
-        await NodeUtil.makeDirPromise(TODOWorkshop.rootPath, { recursive: true });
-        const lines = [];
-        for (const todo of todos) {
-            lines.push(TODOWorkshop.formatTodo(todo));
-        }
-        await FileUtil.writeTextLocked(TODOWorkshop.categoryPath(category), lines.join("\n"));
-    }
-    TODOWorkshop.writeTodos = writeTodos;
-    function parseTodo(category, line) {
-        const trimmed = line.trim();
-        const done = trimmed.startsWith("+ ");
-        if (done || trimmed.startsWith("- ")) {
-            const fields = { "@id": null, "@due": null, "@repeat": null };
-            const text = TextUtil.parseMetaFields(trimmed.slice(2), fields);
-            return { category, text: text.trim(), name: fields["@id"], due: fields["@due"], repeat: fields["@repeat"], done };
-        }
-        return null;
-    }
-    TODOWorkshop.parseTodo = parseTodo;
-    function formatTodo(todo) {
-        let mark = "-";
-        if (todo.done) {
-            mark = "+";
-        }
-        let line = `${mark} ${todo.text} @id=${todo.name}`;
-        if (todo.due) {
-            line += ` @due=${todo.due}`;
-        }
-        if (todo.repeat) {
-            line += ` @repeat=${todo.repeat}`;
-        }
-        return line;
-    }
-    TODOWorkshop.formatTodo = formatTodo;
-    function matchesWords(todo, words) {
-        const text = todo.text.toLowerCase();
-        for (const word of words) {
-            if (text.includes(word) == false) {
-                return false;
-            }
-        }
-        return true;
-    }
-    TODOWorkshop.matchesWords = matchesWords;
-    function editTodo(todo, parts) {
-        const fields = {};
-        const text = TextUtil.parseMetaFields(parts.join(" "), fields);
-        if (text) {
-            todo.text = text;
-        }
-        if (fields.due) {
-            todo.due = TODOWorkshop.parseDue(fields.due);
-        }
-        if (fields.repeat) {
-            todo.repeat = fields.repeat;
-        }
-        return fields.category ?? null;
-    }
-    TODOWorkshop.editTodo = editTodo;
-    async function repeatTodo(todo) {
-        const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
-        const id = `${year}-${month}-${day}-${padded}`;
-        const due = DateUtil.advanceWhen(todo.due, todo.repeat, Date.now());
-        return { ...todo, name: id, due, done: false };
-    }
-    TODOWorkshop.repeatTodo = repeatTodo;
-    function parseDue(value) {
-        return DateUtil.formatWhen(DateUtil.parseWhen(value));
-    }
-    TODOWorkshop.parseDue = parseDue;
-    function buildReminder(messages) {
-        if (messages.length == 0) {
-            return "";
-        }
-        let title = "Wake up to reminders:";
-        return [title, ...messages].join("\n");
-    }
-    TODOWorkshop.buildReminder = buildReminder;
-    function buildContent(messages, todos) {
-        const reminder = TODOWorkshop.buildReminder(messages);
-        const parts = [reminder, todos];
-        return parts.filter(part => part).join("\n\n");
-    }
-    TODOWorkshop.buildContent = buildContent;
-})(TODOWorkshop || (TODOWorkshop = {}));
 var IdeaWorkshop;
 (function (IdeaWorkshop) {
     IdeaWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Ideas");
@@ -6145,6 +6738,2098 @@ Copy an INBOX item:
     }
     IdeaWorkshop.infoEntry = infoEntry;
 })(IdeaWorkshop || (IdeaWorkshop = {}));
+var SemanticMatchUtil;
+(function (SemanticMatchUtil) {
+    SemanticMatchUtil.defaultParameters = {
+        minWordLength: 2,
+        maxWordLength: 16,
+        synonymLimit: 8,
+        commonPercentile: 0.2,
+        occuranceLimit: 1,
+        associationFrom: 2,
+        associationTo: 32,
+        associationEdge: 0.2,
+        associationSmoothing: 16,
+        associationFloor: 0.2,
+        associationLimit: 8,
+        associationWeight: 0.2,
+        useAssociations: false,
+        useSynonyms: true,
+        sublinear: true
+    };
+    function loadInitial(skipWordsPath, synonymsPath, parameters) {
+        const data = {
+            skipWords: parseSkipWords(FileUtil.readTextSync(skipWordsPath) ?? ""),
+            synonyms: dict(),
+            associations: dict(),
+            commonWords: dict(),
+            parameters
+        };
+        if (parameters.useSynonyms) {
+            data.synonyms = parseSynonyms(FileUtil.readTextSync(synonymsPath) ?? "");
+        }
+        return data;
+    }
+    SemanticMatchUtil.loadInitial = loadInitial;
+    function updateCommonWords(data, source) {
+        const counts = dict();
+        for (const word of toCanonicals(data, source)) {
+            counts[word] = (counts[word] ?? 0) + 1;
+        }
+        const ranked = [];
+        let total = 0;
+        for (const word in counts) {
+            const count = counts[word];
+            if (count < data.parameters.occuranceLimit) {
+                continue;
+            }
+            ranked.push({ word, count });
+            total += count;
+        }
+        ranked.sort((a, b) => (b.count - a.count) || (a.word < b.word ? -1 : 1));
+        const commonTarget = total * data.parameters.commonPercentile;
+        const common = dict();
+        let covered = 0;
+        for (const entry of ranked) {
+            if (covered >= commonTarget) {
+                break;
+            }
+            common[entry.word] = entry.count;
+            covered += entry.count;
+        }
+        data.commonWords = common;
+        return { total, common: Object.keys(common).length };
+    }
+    SemanticMatchUtil.updateCommonWords = updateCommonWords;
+    function saveCommonWords(data, commonWordsPath) {
+        FileUtil.writeTextSync(commonWordsPath, formatCommonWords(data.commonWords));
+    }
+    SemanticMatchUtil.saveCommonWords = saveCommonWords;
+    function loadCommonWords(data, commonWordsPath) {
+        data.commonWords = parseCommonWords(FileUtil.readTextSync(commonWordsPath) ?? "");
+    }
+    SemanticMatchUtil.loadCommonWords = loadCommonWords;
+    function updateAssociations(data, source) {
+        const options = data.parameters;
+        const words = toCanonicals(data, source);
+        const counts = dict();
+        for (const word of words) {
+            counts[word] = (counts[word] ?? 0) + 1;
+        }
+        const rareWords = dict();
+        for (const word in counts) {
+            if (counts[word] >= options.occuranceLimit && has(data.commonWords, word) == false) {
+                rareWords[word] = true;
+            }
+        }
+        const sums = dict();
+        for (let p = 0; p < words.length; ++p) {
+            const word = words[p];
+            if (has(rareWords, word) == false) {
+                continue;
+            }
+            const best = dict();
+            const first = Math.max(0, p - options.associationTo);
+            const last = Math.min(p + options.associationTo, words.length - 1);
+            for (let q = first; q <= last; ++q) {
+                const distance = Math.abs(q - p);
+                if (distance < options.associationFrom || distance > options.associationTo) {
+                    continue;
+                }
+                const other = words[q];
+                if (other == word) {
+                    continue;
+                }
+                if (has(rareWords, other) == false) {
+                    continue;
+                }
+                const weight = proximity(distance, options);
+                if (weight <= 0) {
+                    continue;
+                }
+                if (best[other] == null || weight > best[other]) {
+                    best[other] = weight;
+                }
+            }
+            if (sums[word] == null) {
+                sums[word] = dict();
+            }
+            for (const other in best) {
+                sums[word][other] = (sums[word][other] ?? 0) + best[other];
+            }
+        }
+        const edges = dict();
+        const seen = dict();
+        for (const a in sums) {
+            for (const b in sums[a]) {
+                const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+                if (has(seen, key)) {
+                    continue;
+                }
+                seen[key] = true;
+                const sa = sums[a][b] ?? 0;
+                const sb = sums[b] == null ? 0 : (sums[b][a] ?? 0);
+                const weight = (sa + sb) / (counts[a] + counts[b] + options.associationSmoothing);
+                if (weight <= 0) {
+                    continue;
+                }
+                if (edges[a] == null) {
+                    edges[a] = dict();
+                }
+                if (edges[b] == null) {
+                    edges[b] = dict();
+                }
+                edges[a][b] = weight;
+                edges[b][a] = weight;
+            }
+        }
+        data.associations = pruneAssociations(edges, options);
+    }
+    SemanticMatchUtil.updateAssociations = updateAssociations;
+    function saveAssociations(data, associationsPath) {
+        FileUtil.writeTextSync(associationsPath, formatAssociations(data.associations));
+    }
+    SemanticMatchUtil.saveAssociations = saveAssociations;
+    function loadAssociations(data, associationsPath) {
+        data.associations = parseAssociations(FileUtil.readTextSync(associationsPath) ?? "");
+    }
+    SemanticMatchUtil.loadAssociations = loadAssociations;
+    function measure(data, source) {
+        const markerWords = dict();
+        for (const word of toCanonicals(data, source)) {
+            if (has(data.commonWords, word)) {
+                continue;
+            }
+            markerWords[word] = (markerWords[word] ?? 0) + 1;
+        }
+        for (const word in markerWords) {
+            if (markerWords[word] < data.parameters.occuranceLimit) {
+                delete markerWords[word];
+            }
+        }
+        if (data.parameters.useAssociations) {
+            expandAssociations(markerWords, data.associations, data.commonWords, data.parameters.associationWeight);
+        }
+        return { markerWords };
+    }
+    SemanticMatchUtil.measure = measure;
+    function similarity(data, one, two) {
+        const options = data.parameters;
+        return cosine(vector(one, options), vector(two, options));
+    }
+    SemanticMatchUtil.similarity = similarity;
+    function dict() {
+        return Object.create(null);
+    }
+    function has(dict, key) {
+        return Object.prototype.hasOwnProperty.call(dict, key);
+    }
+    function normalize(value) {
+        return (value ?? "").toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "").replace(/'/g, "");
+    }
+    function toWords(text) {
+        return normalize(stripBase64(text)).match(/[\p{L}\p{N}]+/gu) ?? [];
+    }
+    function stripBase64(text) {
+        const value = (text ?? "").replace(/[A-Za-z0-9+/]{60,}={0,2}/g, " ");
+        const lines = value.split("\n");
+        const kept = [];
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed.length >= 60 && /\s/.test(trimmed) == false && /^[A-Za-z0-9+/=]+$/.test(trimmed)) {
+                continue;
+            }
+            kept.push(line);
+        }
+        return kept.join("\n");
+    }
+    function observedCounts(skipWords, text, minLength, maxLength) {
+        const result = dict();
+        for (const word of toWords(text)) {
+            if (usableWord(word, minLength, maxLength) == false) {
+                continue;
+            }
+            if (has(skipWords, word)) {
+                continue;
+            }
+            result[word] = (result[word] ?? 0) + 1;
+        }
+        return result;
+    }
+    SemanticMatchUtil.observedCounts = observedCounts;
+    function buildSynonymContent(skipText, enText, huText, source, parameters) {
+        const skipWords = parseSkipWords(skipText);
+        const observed = observedCounts(skipWords, source, parameters.minWordLength, parameters.maxWordLength);
+        const groups = [
+            ...parseSynonymGroups(enText),
+            ...parseSynonymGroups(huText)
+        ];
+        const lines = filterSynonymGroups(groups, observed, parameters.synonymLimit);
+        return `${lines.join("\n")}\n`;
+    }
+    SemanticMatchUtil.buildSynonymContent = buildSynonymContent;
+    function parseSynonymGroups(text) {
+        const result = [];
+        for (const raw of (text ?? "").split("\n")) {
+            const line = raw.trim();
+            if (line == "") {
+                continue;
+            }
+            const index = line.indexOf(":");
+            if (index < 0) {
+                continue;
+            }
+            const main = line.slice(0, index).trim();
+            const members = line.slice(index + 1).trim().split(/\s+/).filter((item) => item != "");
+            result.push([main, ...members]);
+        }
+        return result;
+    }
+    function filterSynonymGroups(groups, observed, keepCount) {
+        const relevant = [];
+        for (const lemmas of groups) {
+            let count = 0;
+            for (const lemma of lemmas) {
+                count += observed[lemma] ?? 0;
+            }
+            if (count >= keepCount) {
+                relevant.push(lemmas);
+            }
+        }
+        relevant.sort(compareSynonymGroups);
+        const claimed = Object.create(null);
+        const usedCanonicals = Object.create(null);
+        const lines = [];
+        for (const group of relevant) {
+            const canonical = group[0];
+            if (has(usedCanonicals, canonical) || has(claimed, canonical)) {
+                continue;
+            }
+            const members = [];
+            for (let i = 1; i < group.length; ++i) {
+                const lemma = group[i];
+                if (lemma == canonical || has(claimed, lemma)) {
+                    continue;
+                }
+                members.push(lemma);
+            }
+            usedCanonicals[canonical] = true;
+            claimed[canonical] = true;
+            for (const member of members) {
+                claimed[member] = true;
+            }
+            if (members.length == 0) {
+                continue;
+            }
+            members.sort();
+            lines.push(`${canonical}: ${members.join(" ")}`);
+        }
+        return lines.sort();
+    }
+    function compareSynonymGroups(a, b) {
+        return (a[0].length - b[0].length) || (a[0] < b[0] ? -1 : 1) || (a.join(" ") < b.join(" ") ? -1 : 1);
+    }
+    function usableWord(word, minLength, maxLength) {
+        if (word.length < minLength) {
+            return false;
+        }
+        if (word.length > maxLength) {
+            return false;
+        }
+        return /\p{L}/u.test(word);
+    }
+    function toCanonicals(data, text) {
+        const result = [];
+        for (const word of toWords(text)) {
+            if (usableWord(word, data.parameters.minWordLength, data.parameters.maxWordLength) == false) {
+                continue;
+            }
+            if (has(data.skipWords, word)) {
+                continue;
+            }
+            result.push(data.synonyms[word] ?? word);
+        }
+        return result;
+    }
+    function proximity(distance, options) {
+        if (distance < options.associationFrom || distance > options.associationTo) {
+            return 0;
+        }
+        const mid = Math.sqrt(options.associationFrom * options.associationTo);
+        const z = Math.log(distance / mid) / endpointSigma(options);
+        const bell = Math.exp(-0.5 * z * z);
+        const level = options.associationEdge;
+        return (bell - level) / (1 - level);
+    }
+    function endpointSigma(options) {
+        const ratio = options.associationTo / options.associationFrom;
+        return 0.5 * Math.log(ratio) / Math.sqrt(2 * Math.log(1 / options.associationEdge));
+    }
+    function pruneAssociations(edges, options) {
+        const result = dict();
+        for (const left in edges) {
+            const ranked = [];
+            for (const right in edges[left]) {
+                if (right == left) {
+                    continue;
+                }
+                const weight = edges[left][right];
+                if (weight < options.associationFloor) {
+                    continue;
+                }
+                ranked.push({ word: right, weight });
+            }
+            ranked.sort((a, b) => b.weight - a.weight);
+            const neighbours = dict();
+            let used = 0;
+            for (const item of ranked) {
+                if (used >= options.associationLimit) {
+                    break;
+                }
+                neighbours[item.word] = item.weight;
+                ++used;
+            }
+            if (used > 0) {
+                result[left] = neighbours;
+            }
+        }
+        return result;
+    }
+    function expandAssociations(markerWords, associations, commonWords, factor) {
+        const additions = dict();
+        for (const word in markerWords) {
+            const neighbours = associations[word];
+            if (neighbours == null) {
+                continue;
+            }
+            const count = markerWords[word];
+            for (const neighbour in neighbours) {
+                if (has(commonWords, neighbour)) {
+                    continue;
+                }
+                additions[neighbour] = (additions[neighbour] ?? 0) + count * neighbours[neighbour];
+            }
+        }
+        for (const word in additions) {
+            markerWords[word] = (markerWords[word] ?? 0) + factor * additions[word];
+        }
+    }
+    function vector(measurement, options) {
+        const result = dict();
+        for (const word in measurement.markerWords) {
+            result[word] = termWeight(measurement.markerWords[word], options.sublinear);
+        }
+        return result;
+    }
+    function termWeight(count, sublinear) {
+        return sublinear ? 1 + Math.log(count) : count;
+    }
+    function cosine(a, b) {
+        let dot = 0;
+        let sizeA = 0;
+        let sizeB = 0;
+        for (const word in a) {
+            const va = a[word];
+            sizeA += va * va;
+            if (has(b, word)) {
+                dot += va * b[word];
+            }
+        }
+        for (const word in b) {
+            const vb = b[word];
+            sizeB += vb * vb;
+        }
+        if (sizeA == 0 || sizeB == 0) {
+            return 0;
+        }
+        return dot / Math.sqrt(sizeA * sizeB);
+    }
+    function cleanLines(text) {
+        const result = [];
+        for (const raw of (text ?? "").split("\n")) {
+            const line = raw.trim();
+            if (line) {
+                result.push(line);
+            }
+        }
+        return result;
+    }
+    function parseSkipWords(text) {
+        const result = dict();
+        for (const line of cleanLines(text)) {
+            for (const word of line.split(/\s+/)) {
+                result[word] = true;
+            }
+        }
+        return result;
+    }
+    SemanticMatchUtil.parseSkipWords = parseSkipWords;
+    function parseSynonyms(text) {
+        const result = dict();
+        for (const line of cleanLines(text)) {
+            const match = line.match(/^([^:]+):(.*)$/);
+            if (match == null) {
+                continue;
+            }
+            const main = match[1].trim();
+            if (has(result, main) == false) {
+                result[main] = main;
+            }
+            for (const member of match[2].trim().split(/\s+/)) {
+                if (member == "" || has(result, member)) {
+                    continue;
+                }
+                result[member] = main;
+            }
+        }
+        return result;
+    }
+    function parseCommonWords(text) {
+        const result = dict();
+        for (const line of cleanLines(text)) {
+            const match = line.match(/^([^:]+):(.*)$/);
+            if (match == null) {
+                continue;
+            }
+            const count = Number(match[2].trim());
+            if (isNaN(count)) {
+                continue;
+            }
+            result[match[1].trim()] = count;
+        }
+        return result;
+    }
+    function formatCommonWords(commonWords) {
+        const lines = [];
+        for (const word in commonWords) {
+            lines.push(`${word}: ${commonWords[word]}`);
+        }
+        lines.sort();
+        return `${lines.join("\n")}\n`;
+    }
+    function parseWords(text) {
+        const result = dict();
+        for (const line of cleanLines(text)) {
+            result[line] = true;
+        }
+        return result;
+    }
+    function formatWords(words) {
+        const lines = [];
+        for (const word in words) {
+            lines.push(word);
+        }
+        lines.sort();
+        return `${lines.join("\n")}\n`;
+    }
+    function parseAssociations(text) {
+        const result = dict();
+        for (const line of cleanLines(text)) {
+            const match = line.match(/^([^:]+):(.*)$/);
+            if (match == null) {
+                continue;
+            }
+            const left = match[1].trim();
+            const parts = match[2].trim().split(/\s+/);
+            const neighbours = dict();
+            for (let i = 0; i + 1 < parts.length; i += 2) {
+                const weight = parseFloat(parts[i + 1]);
+                if (isNaN(weight)) {
+                    continue;
+                }
+                neighbours[parts[i]] = weight;
+            }
+            result[left] = neighbours;
+        }
+        return result;
+    }
+    function formatAssociations(associations) {
+        const lines = [];
+        for (const left in associations) {
+            const ranked = [];
+            for (const right in associations[left]) {
+                ranked.push({ word: right, weight: associations[left][right] });
+            }
+            ranked.sort((a, b) => b.weight - a.weight);
+            const parts = [`${left}:`];
+            for (const item of ranked) {
+                parts.push(item.word, String(round(item.weight)));
+            }
+            lines.push(parts.join(" "));
+        }
+        lines.sort();
+        return `${lines.join("\n")}\n`;
+    }
+    function round(value) {
+        return Math.round(value * 10000) / 10000;
+    }
+})(SemanticMatchUtil || (SemanticMatchUtil = {}));
+var TopicMatchUtil;
+(function (TopicMatchUtil) {
+    const wordsPath = SettingsUtil.getLocation("/ThinkTank/Agora/Words");
+    const skipWordsPath = NodeUtil.getPath(wordsPath, "skip-words.txt");
+    const synonymsEnPath = NodeUtil.getPath(wordsPath, "synonyms-en.txt");
+    const synonymsHuPath = NodeUtil.getPath(wordsPath, "synonyms-hu.txt");
+    const synonymsPath = NodeUtil.getPath(wordsPath, "synonyms-content.txt");
+    const commonWordsPath = NodeUtil.getPath(wordsPath, "common-words.txt");
+    const associationsPath = NodeUtil.getPath(wordsPath, "associations.txt");
+    const parameters = SemanticMatchUtil.defaultParameters;
+    const referenceEntries = 8;
+    const useExcerpts = false;
+    const useDescriptions = true;
+    let cachedData = null;
+    const defaultScoreProfile = {
+        wAge: 8,
+        eAge: 2,
+        oAge: 0.3,
+        cAge: 0.6,
+        oWeight: 0.2,
+        cWeight: 0.6,
+        eTopic: 0.2,
+        oTopic: 0.2,
+        cTopic: 0.6,
+        eRand: 5,
+        oRand: 0.4,
+        cRand: 0.2
+    };
+    TopicMatchUtil.timeProfile = {
+        wAge: 8,
+        eAge: 2,
+        oAge: 0.3,
+        cAge: 0.6,
+        oWeight: 0.2,
+        cWeight: 0.6,
+        eTopic: 0.2,
+        oTopic: 0.5,
+        cTopic: 0,
+        eRand: 5,
+        oRand: 0.5,
+        cRand: 0
+    };
+    TopicMatchUtil.topicProfile = {
+        wAge: 8,
+        eAge: 2,
+        oAge: 0.4,
+        cAge: 0.2,
+        oWeight: 0.4,
+        cWeight: 0.2,
+        eTopic: 0.2,
+        oTopic: 0.2,
+        cTopic: 0.6,
+        eRand: 1,
+        oRand: 0.4,
+        cRand: 0.2
+    };
+    async function getData() {
+        if (cachedData) {
+            if (await outputsExist()) {
+                return cachedData;
+            }
+        }
+        const lock = await FileUtil.lock(wordsPath);
+        try {
+            if (cachedData) {
+                if (await outputsExist()) {
+                    return cachedData;
+                }
+            }
+            await NodeUtil.makeDirPromise(wordsPath, { recursive: true });
+            const needSynonyms = await FileUtil.exists(synonymsPath) == false;
+            const needCommon = needSynonyms || await FileUtil.exists(commonWordsPath) == false;
+            const needAssociations = parameters.useAssociations && (needCommon || await FileUtil.exists(associationsPath) == false);
+            let source = null;
+            if (needSynonyms || needCommon || needAssociations) {
+                source = await collectSource();
+            }
+            if (needSynonyms) {
+                buildSynonymContent(source);
+            }
+            const data = SemanticMatchUtil.loadInitial(skipWordsPath, synonymsPath, parameters);
+            if (needCommon) {
+                SemanticMatchUtil.updateCommonWords(data, source);
+                SemanticMatchUtil.saveCommonWords(data, commonWordsPath);
+            }
+            else {
+                SemanticMatchUtil.loadCommonWords(data, commonWordsPath);
+            }
+            if (parameters.useAssociations) {
+                if (needAssociations) {
+                    SemanticMatchUtil.updateAssociations(data, source);
+                    SemanticMatchUtil.saveAssociations(data, associationsPath);
+                }
+                else {
+                    SemanticMatchUtil.loadAssociations(data, associationsPath);
+                }
+            }
+            cachedData = data;
+            return data;
+        }
+        finally {
+            lock.release();
+        }
+    }
+    TopicMatchUtil.getData = getData;
+    async function rebuildAll() {
+        const lock = await FileUtil.lock(wordsPath);
+        try {
+            await NodeUtil.makeDirPromise(wordsPath, { recursive: true });
+            const source = await collectSource();
+            buildSynonymContent(source);
+            const data = SemanticMatchUtil.loadInitial(skipWordsPath, synonymsPath, parameters);
+            SemanticMatchUtil.updateCommonWords(data, source);
+            SemanticMatchUtil.saveCommonWords(data, commonWordsPath);
+            if (parameters.useAssociations) {
+                SemanticMatchUtil.updateAssociations(data, source);
+                SemanticMatchUtil.saveAssociations(data, associationsPath);
+            }
+            cachedData = data;
+        }
+        finally {
+            lock.release();
+        }
+    }
+    TopicMatchUtil.rebuildAll = rebuildAll;
+    async function onWakeUp(params) {
+        await rebuildAll();
+    }
+    TopicMatchUtil.onWakeUp = onWakeUp;
+    async function outputsExist() {
+        if (await FileUtil.exists(synonymsPath) == false) {
+            return false;
+        }
+        if (await FileUtil.exists(commonWordsPath) == false) {
+            return false;
+        }
+        if (parameters.useAssociations) {
+            if (await FileUtil.exists(associationsPath) == false) {
+                return false;
+            }
+        }
+        return true;
+    }
+    function scorePair(data, text1, text2) {
+        return SemanticMatchUtil.similarity(data, SemanticMatchUtil.measure(data, text1), SemanticMatchUtil.measure(data, text2));
+    }
+    TopicMatchUtil.scorePair = scorePair;
+    function rankSummaries(data, text, items) {
+        const measurement = SemanticMatchUtil.measure(data, text);
+        const result = [];
+        for (const item of items) {
+            result.push({ name: item.name, score: SemanticMatchUtil.similarity(data, measurement, SemanticMatchUtil.measure(data, item.text)) });
+        }
+        result.sort((a, b) => b.score - a.score);
+        return result;
+    }
+    TopicMatchUtil.rankSummaries = rankSummaries;
+    function scoreMemories(data, reference, entries, now = Date.now(), profile = defaultScoreProfile) {
+        let minWeight = Infinity;
+        let maxWeight = -Infinity;
+        for (const entry of entries) {
+            const weight = entry.weight ?? 5;
+            if (weight < minWeight) {
+                minWeight = weight;
+            }
+            if (weight > maxWeight) {
+                maxWeight = weight;
+            }
+        }
+        const referenceMeasurement = SemanticMatchUtil.measure(data, reference);
+        const result = [];
+        for (const entry of entries) {
+            result.push(scoreMemory(data, entry, referenceMeasurement, minWeight, maxWeight, now, profile));
+        }
+        return result;
+    }
+    TopicMatchUtil.scoreMemories = scoreMemories;
+    function selectRecent(entries, longCount, shortCount) {
+        const ranked = [...entries].sort((a, b) => b.end - a.end);
+        const longCap = Math.max(0, longCount);
+        const expanded = ranked.slice(0, longCap);
+        const shorts = ranked.slice(longCap, longCap + Math.max(0, shortCount));
+        expanded.sort((a, b) => a.end - b.end);
+        shorts.sort((a, b) => a.end - b.end);
+        return { shorts, expanded };
+    }
+    TopicMatchUtil.selectRecent = selectRecent;
+    function selectByProfile(data, activeContext, entries, profile, longCount, shortCount, longMinScore, shortMinScore, now = Date.now()) {
+        const referenceMeasurement = SemanticMatchUtil.measure(data, contextReference(activeContext));
+        const scores = [];
+        for (const entry of entries) {
+            scores.push(scoreEntry(data, entry, referenceMeasurement, profile, now));
+        }
+        return pickByScores(entries, scores, longCount, shortCount, longMinScore, shortMinScore);
+    }
+    TopicMatchUtil.selectByProfile = selectByProfile;
+    function pickByScores(entries, scores, longCount, shortCount, longMinScore, shortMinScore) {
+        const longOrder = [];
+        for (let i = 0; i < entries.length; ++i) {
+            if (scores[i] >= longMinScore) {
+                longOrder.push(i);
+            }
+        }
+        longOrder.sort((a, b) => scores[b] - scores[a]);
+        const longPicks = longOrder.slice(0, Math.max(0, longCount));
+        const expanded = longPicks.map((index) => entries[index]);
+        const used = new Set(longPicks);
+        const shortOrder = [];
+        for (let i = 0; i < entries.length; ++i) {
+            if (used.has(i) == false && scores[i] >= shortMinScore) {
+                shortOrder.push(i);
+            }
+        }
+        shortOrder.sort((a, b) => scores[b] - scores[a]);
+        const shorts = shortOrder.slice(0, Math.max(0, shortCount)).map((index) => entries[index]);
+        expanded.sort((a, b) => a.end - b.end);
+        shorts.sort((a, b) => a.end - b.end);
+        return { shorts, expanded };
+    }
+    function scoreEntry(data, entry, referenceMeasurement, profile, now) {
+        const days = Math.max(0, now - entry.end) / 86400000;
+        const age = 1 / (1 + Math.pow(days / profile.wAge, profile.eAge));
+        const weight = Math.min(1, Math.max(0, (entry.weight ?? 5) / 9));
+        const ageScore = profile.oAge + profile.cAge * age;
+        const weightScore = profile.oWeight + profile.cWeight * weight;
+        const topicScore = profile.cTopic ? profile.oTopic + profile.cTopic * Math.pow(similarityOf(data, referenceMeasurement, entry.short ?? ""), profile.eTopic) : profile.oTopic;
+        const randScore = profile.cRand ? profile.oRand + profile.cRand * Math.pow(Math.random(), profile.eRand) : profile.oRand;
+        return pmix(pmix(ageScore, weightScore), pmix(randScore, topicScore));
+    }
+    function pmix(a, b) {
+        return 2 * a * b / (1 + (1 - 2 * a) * (1 - 2 * b));
+    }
+    function selectMemories(data, reference, entries, time, expandedThreshold, expandedMin, expandedMax, shortThreshold, shortMin, shortMax) {
+        const scores = scoreMemories(data, reference, entries, time);
+        const ranked = [];
+        for (let i = 0; i < entries.length; ++i) {
+            ranked.push({ index: i, entry: entries[i], score: scores[i] });
+        }
+        ranked.sort((a, b) => b.score - a.score);
+        const used = new Set();
+        const expandedItems = takeRanked(ranked, expandedThreshold, expandedMin, expandedMax, used);
+        const shortItems = takeRanked(ranked, shortThreshold, shortMin, shortMax, used);
+        expandedItems.sort((a, b) => a.index - b.index);
+        shortItems.sort((a, b) => a.index - b.index);
+        const expanded = [];
+        for (const item of expandedItems) {
+            expanded.push(item.entry);
+        }
+        const shorts = [];
+        for (const item of shortItems) {
+            shorts.push(item.entry);
+        }
+        return { shorts, expanded };
+    }
+    TopicMatchUtil.selectMemories = selectMemories;
+    function selectMemoriesFor(data, activeContext, memories, shortMax = 300, longMax = 30) {
+        return selectMemories(data, contextReference(activeContext), memories, Date.now(), 0.9, 10, longMax, 0.5, 100, shortMax);
+    }
+    TopicMatchUtil.selectMemoriesFor = selectMemoriesFor;
+    function contextReference(activeContext) {
+        const parts = [];
+        const first = Math.max(0, activeContext.length - referenceEntries);
+        for (let i = first; i < activeContext.length; ++i) {
+            parts.push(ContextUtil.entryToText(activeContext[i], ContextUtil.minimalTemplate));
+        }
+        return parts.join("\n");
+    }
+    function scoreMemory(data, entry, referenceMeasurement, minWeight, maxWeight, now, profile) {
+        const noisePenalty = 1 - profile.cRand * Math.pow(Math.random(), profile.eRand);
+        const weightPenalty = 1 - profile.cWeight * normalizeWeight(entry.weight ?? 5, minWeight, maxWeight);
+        const agePenalty = 1 - profile.cAge * scoreAge(entry, now, profile);
+        const topicPenalty = 1 - profile.cTopic * Math.pow(similarityOf(data, referenceMeasurement, entry.short ?? ""), profile.eTopic);
+        return 1 - noisePenalty * weightPenalty * agePenalty * topicPenalty;
+    }
+    function similarityOf(data, referenceMeasurement, text) {
+        return SemanticMatchUtil.similarity(data, referenceMeasurement, SemanticMatchUtil.measure(data, text));
+    }
+    function scoreAge(entry, now, profile) {
+        const days = Math.max(0, now - entry.end) / 86400000;
+        return 1 / (1 + Math.pow(days / profile.wAge, profile.eAge));
+    }
+    function normalizeWeight(weight, minWeight, maxWeight) {
+        if (maxWeight == minWeight) {
+            return 0;
+        }
+        return (weight - minWeight) / (maxWeight - minWeight);
+    }
+    function takeRanked(ranked, threshold, minCount, maxCount, used) {
+        const result = [];
+        const cap = Math.max(0, Math.floor(maxCount));
+        const floor = Math.min(Math.max(0, Math.floor(minCount)), cap);
+        for (const item of ranked) {
+            if (result.length >= cap) {
+                break;
+            }
+            if (used.has(item.index)) {
+                continue;
+            }
+            if (item.score >= threshold) {
+                result.push(item);
+                used.add(item.index);
+            }
+        }
+        for (const item of ranked) {
+            if (result.length >= floor) {
+                break;
+            }
+            if (used.has(item.index)) {
+                continue;
+            }
+            result.push(item);
+            used.add(item.index);
+        }
+        return result;
+    }
+    async function collectSource() {
+        const parts = [];
+        for (const name of await IdeaWorkshop.listIdeaNames()) {
+            const summary = await IdeaWorkshop.readSummary(name);
+            if (summary) {
+                parts.push(summary);
+            }
+            if (useDescriptions) {
+                const description = await IdeaWorkshop.readDescriptionFile(name);
+                if (description) {
+                    parts.push(description);
+                }
+            }
+            if (useExcerpts) {
+                const entries = await IdeaWorkshop.readEntries(name);
+                for (const key of Object.keys(entries)) {
+                    const content = await IdeaWorkshop.readIdeaEntry(name, key);
+                    if (content) {
+                        parts.push(content);
+                    }
+                }
+            }
+        }
+        for (const arkName of await ArkUtil.getArkNames()) {
+            const memories = [];
+            for (const name of await MemoryUtil.listMemories(arkName)) {
+                const entry = await MemoryUtil.readCatalogueEntry(arkName, name);
+                if (entry?.short) {
+                    memories.push(entry.short);
+                }
+                const content = await MemoryUtil.readMemoryFile(arkName, name);
+                if (content) {
+                    memories.push(content);
+                }
+            }
+            parts.push(memories.join("\n"));
+        }
+        return parts.join("\n\n---\n\n");
+    }
+    function buildSynonymContent(source) {
+        const enText = FileUtil.readTextSync(synonymsEnPath);
+        const huText = FileUtil.readTextSync(synonymsHuPath);
+        if (enText == null && huText == null) {
+            console.warn(`topic words: synonyms-en.txt and synonyms-hu.txt are missing in ${wordsPath}`);
+        }
+        const skipText = FileUtil.readTextSync(skipWordsPath) ?? "";
+        const content = SemanticMatchUtil.buildSynonymContent(skipText, enText ?? "", huText ?? "", source, parameters);
+        FileUtil.writeTextSync(synonymsPath, content);
+    }
+})(TopicMatchUtil || (TopicMatchUtil = {}));
+var MemoryUtil;
+(function (MemoryUtil) {
+    const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
+    const timeLongFloor = 0.6;
+    const timeShortFloor = 0.2;
+    const topicLongScoreFloor = 0.5;
+    const topicShortScoreFloor = 0.3;
+    MemoryUtil.defaultSettings = {
+        model: "default",
+        prompt: "Write a memory paragraph for yourself after the fields, plain text, no formatting.",
+        timeBasedShorts: 200,
+        timeBasedLongs: 20,
+        activeCount: 2,
+        activeEntries: 8,
+        activeLines: 2,
+        activeLength: 80,
+        currentChatShorts: 10,
+        currentChatLongs: 5,
+        topicBasedShorts: 10,
+        topicBasedLongs: 5,
+        allowRead: true,
+        allowWrite: true
+    };
+    async function getPromptParts(params) {
+        return [];
+    }
+    MemoryUtil.getPromptParts = getPromptParts;
+    async function initialize() {
+        await WorkshopUtil.scheduleEvery("memory-main", "1h");
+    }
+    MemoryUtil.initialize = initialize;
+    async function onWakeUp(params) {
+        console.log("memory wake up");
+    }
+    MemoryUtil.onWakeUp = onWakeUp;
+    function getTimeRange(params, context) {
+        let start = 0;
+        let end = 0;
+        for (const entry of context) {
+            if (entry.time) {
+                start = start || entry.time;
+                end = entry.time || end;
+            }
+        }
+        start = start || params.created;
+        end = end || params.updated;
+        return { start, end };
+    }
+    async function onUpdate(params, context) {
+        for (const arkName of params.members) {
+            if (arkName == params.process.userName) {
+                continue;
+            }
+            const arkParams = await ParamsUtil.getCombinedParams(params.chatID, params.handler, arkName);
+            if (arkParams.memory.allowWrite == false) {
+                continue;
+            }
+            if (context.length == 0) {
+                await removeMemoryEntry(arkName, `active-${params.chatID}`);
+                continue;
+            }
+            const { start, end } = getTimeRange(arkParams, context);
+            const entry = { source: params.chatID, short: `latest memory from chat ${params.chatID}`, start, end };
+            await writeCatalogueEntry(arkName, `active-${params.chatID}`, entry);
+        }
+    }
+    MemoryUtil.onUpdate = onUpdate;
+    async function onDelete(params) {
+        params.handler.streamInfo("Deleting active memory...");
+        await removeActiveMemory(params);
+    }
+    MemoryUtil.onDelete = onDelete;
+    async function removeActiveMemory(params) {
+        for (const arkName of await ArkUtil.getArkNames()) {
+            await removeMemoryEntry(arkName, `active-${params.chatID}`);
+        }
+    }
+    MemoryUtil.removeActiveMemory = removeActiveMemory;
+    async function removeChatMemories(chatID) {
+        for (const arkName of await ArkUtil.getArkNames()) {
+            const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
+            const memoryData = await LibraryUtil.readEntries(cataloguePath);
+            for (const memoryName of Object.keys(memoryData)) {
+                if (memoryData[memoryName].source == chatID) {
+                    await removeMemoryEntry(arkName, memoryName);
+                }
+            }
+        }
+    }
+    MemoryUtil.removeChatMemories = removeChatMemories;
+    async function onBlock(params, block) {
+        if (params.members.length < 3) {
+            if (params.memory.allowWrite) {
+                params.handler.streamInfo("Memorizing old block...");
+                await memorizeBlock(params, block);
+            }
+            return;
+        }
+        const jobs = [];
+        for (const name of params.members) {
+            if (name == params.process.userName) {
+                continue;
+            }
+            let present = true;
+            const filtered = [];
+            for (const entry of block) {
+                const called = ContextUtil.getReportArk(entry, "chat-call", " joined");
+                const left = ContextUtil.getReportArk(entry, "chat-leave", " left");
+                if (called == name) {
+                    present = true;
+                    filtered.push(entry);
+                }
+                else if (left == name) {
+                    filtered.push(entry);
+                    present = false;
+                }
+                else if (entry.role == "ark" && entry.name == name) {
+                    present = true;
+                    filtered.push(entry);
+                }
+                else if (present) {
+                    filtered.push(entry);
+                }
+            }
+            if (filtered.length == 0) {
+                continue;
+            }
+            const arkParams = await ParamsUtil.getCombinedParams(params.chatID, params.handler, name);
+            if (arkParams.memory.allowWrite == false) {
+                continue;
+            }
+            jobs.push({ params: arkParams, block: filtered });
+        }
+        if (jobs.length == 0) {
+            return;
+        }
+        params.handler.streamInfo("Memorizing old block...");
+        for (const job of jobs) {
+            await memorizeBlock(job.params, job.block);
+        }
+    }
+    MemoryUtil.onBlock = onBlock;
+    async function memorizeBlock(params, block) {
+        const { start, end } = getTimeRange(params, block);
+        const cataloguePath = NodeUtil.getPath(arksPath, params.process.arkName, "catalogue.json");
+        const { year, month, day, padded } = await LibraryUtil.nextParts(cataloguePath);
+        const name = `${year}-${month}-${day}-${padded}`;
+        const fields = {
+            short: { name: "Short", description: "one line summary" },
+            tags: { name: "Tags", description: "comma separated tags", value: "missing tag list" },
+            weight: { name: "Weight", description: "importance from 0 to 10", value: "5" },
+            content: { description: "the memory paragraph" }
+        };
+        const result = await GenerateUtil.generateMemory(params, block, fields);
+        if (result == null) {
+            params.handler.streamInfo("Memory produced no content.");
+            return;
+        }
+        const content = result.content.trim();
+        if (content == "") {
+            params.handler.streamInfo("Memory produced no content.");
+            return;
+        }
+        const short = result.short || TextUtil.shortifyLineNicely(content, 200);
+        const weight = parseFloat(result.weight) || 5;
+        const entry = { source: params.chatID, short, start, end, weight };
+        await addMemoryEntry(params.process.arkName, name, content, entry);
+        params.handler.streamRaw("\n");
+    }
+    MemoryUtil.memorizeBlock = memorizeBlock;
+    async function loadMemories(params, context, useActives) {
+        if (params.memory.allowRead == false) {
+            return null;
+        }
+        const cataloguePath = NodeUtil.getPath(arksPath, params.process.arkName, "catalogue.json");
+        const memory = await LibraryUtil.readEntries(cataloguePath);
+        const actives = [];
+        const otherEntries = [];
+        const chatEntries = [];
+        const names = new Map();
+        for (const name in memory) {
+            if (name == `active-${params.chatID}`) {
+            }
+            else if (name.startsWith("active")) {
+                actives.push(name);
+            }
+            else {
+                const entry = memory[name];
+                if (entry.source == params.chatID) {
+                    chatEntries.push(entry);
+                }
+                else {
+                    otherEntries.push(entry);
+                }
+                names.set(entry, name);
+            }
+        }
+        const activeTemplate = { ...ContextUtil.minimalTemplate, lineCount: params.memory.activeLines, lineLength: params.memory.activeLength };
+        const activeCount = Math.max(0, Math.floor(params.memory.activeCount));
+        const activeLines = [];
+        for (const name of activeCount ? actives.slice(-activeCount) : []) {
+            const entry = memory[name];
+            const sourceContext = await ContextUtil.loadActive(entry.source);
+            const content = ContextUtil.contextToText(sourceContext ?? [], activeTemplate, params.memory.activeEntries);
+            if (content.trim() == "") {
+                if (params.memory.allowWrite) {
+                    await removeMemoryEntry(params.process.arkName, name);
+                }
+            }
+            else {
+                activeLines.push(`Active memory from ${entry.source}:\n\n${content}\n`);
+            }
+        }
+        const data = await TopicMatchUtil.getData();
+        const chatLongs = Math.max(0, Math.floor(params.memory.currentChatLongs));
+        const chatShorts = Math.max(0, Math.floor(params.memory.currentChatShorts));
+        const chatSelection = TopicMatchUtil.selectRecent(chatEntries, chatLongs, chatShorts);
+        const timeLongs = Math.max(0, Math.floor(params.memory.timeBasedLongs) - chatSelection.expanded.length);
+        const timeShorts = Math.max(0, Math.floor(params.memory.timeBasedShorts) - chatSelection.shorts.length);
+        const topicLongs = Math.max(0, Math.floor(params.memory.topicBasedLongs));
+        const topicShorts = Math.max(0, Math.floor(params.memory.topicBasedShorts));
+        const timeSelection = TopicMatchUtil.selectByProfile(data, context, otherEntries, TopicMatchUtil.timeProfile, timeLongs, timeShorts, timeLongFloor, timeShortFloor);
+        const timeSelected = new Set([...timeSelection.shorts, ...timeSelection.expanded]);
+        const chatSelected = new Set([...chatSelection.shorts, ...chatSelection.expanded]);
+        const topicPool = [];
+        for (const entry of otherEntries) {
+            if (timeSelected.has(entry) == false) {
+                topicPool.push(entry);
+            }
+        }
+        for (const entry of chatEntries) {
+            if (chatSelected.has(entry) == false) {
+                topicPool.push(entry);
+            }
+        }
+        const topicSelection = TopicMatchUtil.selectByProfile(data, context, topicPool, TopicMatchUtil.topicProfile, topicLongs, topicShorts, topicLongScoreFloor, topicShortScoreFloor);
+        const lines = [];
+        appendShorts(lines, "Older memories:\n", timeSelection.shorts);
+        await appendLongs(lines, "Recent memories:\n", timeSelection.expanded, params.process.arkName, names);
+        if (useActives && activeLines.length) {
+            lines.push("Latest from other chats:\n");
+            lines.push(...activeLines);
+        }
+        appendShorts(lines, "Older memories from this chat:\n", chatSelection.shorts);
+        await appendLongs(lines, "Recent memories from this chat:\n", chatSelection.expanded, params.process.arkName, names);
+        appendShorts(lines, "Loosely related memories:\n", topicSelection.shorts);
+        await appendLongs(lines, "Closely related memories:\n", topicSelection.expanded, params.process.arkName, names);
+        return lines.join("\n").trim();
+    }
+    MemoryUtil.loadMemories = loadMemories;
+    async function loadShortMemories(arkName, context, limit) {
+        const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
+        const memory = await LibraryUtil.readEntries(cataloguePath);
+        const entries = [];
+        for (const name in memory) {
+            if (name.startsWith("active")) {
+                continue;
+            }
+            entries.push(memory[name]);
+        }
+        const data = await TopicMatchUtil.getData();
+        const selection = TopicMatchUtil.selectMemoriesFor(data, context, entries);
+        const result = [];
+        const start = Math.max(0, selection.shorts.length - Math.max(0, Math.floor(limit)));
+        for (let index = start; index < selection.shorts.length; ++index) {
+            const short = selection.shorts[index].short?.trim();
+            if (short) {
+                result.push(short);
+            }
+        }
+        return result;
+    }
+    MemoryUtil.loadShortMemories = loadShortMemories;
+    function appendShorts(lines, header, entries) {
+        if (entries.length == 0) {
+            return;
+        }
+        lines.push(header);
+        for (const entry of entries) {
+            const date = DateUtil.toLocalDate(entry.start);
+            lines.push(`${date} – ${entry.short}`);
+        }
+        lines.push("");
+    }
+    async function appendLongs(lines, header, entries, arkName, names) {
+        if (entries.length == 0) {
+            return;
+        }
+        lines.push(header);
+        for (const entry of entries) {
+            const name = names.get(entry);
+            const start = DateUtil.toLocalFull(entry.start);
+            const end = DateUtil.toLocalFull(entry.end);
+            const path = NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
+            const content = await FileUtil.readTextLocked(path) ?? "";
+            lines.push(`Memory from ${entry.source} at ${start} to ${end}:\n\n${content}\n`);
+        }
+    }
+    async function addMemoryEntry(arkName, name, content, entry) {
+        const memoriesPath = NodeUtil.getPath(arksPath, arkName, "Memories");
+        await NodeUtil.makeDirPromise(memoriesPath, { recursive: true });
+        const memoryPath = NodeUtil.getPath(memoriesPath, `${name}.txt`);
+        await FileUtil.writeTextLocked(memoryPath, content);
+        const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
+        await LibraryUtil.setEntry(cataloguePath, name, entry);
+    }
+    async function saveMemory(arkName, content, entry) {
+        const { year, month, day, padded } = await LibraryUtil.nextParts(cataloguePath(arkName));
+        const name = `${year}-${month}-${day}-${padded}`;
+        await addMemoryEntry(arkName, name, content, entry);
+        return name;
+    }
+    MemoryUtil.saveMemory = saveMemory;
+    async function createMemory(arkName) {
+        const { year, month, day, time, padded } = await LibraryUtil.nextParts(cataloguePath(arkName));
+        const name = `${year}-${month}-${day}-${padded}`;
+        const entry = { source: "manual", short: "", start: time, end: time, weight: 1 };
+        await addMemoryEntry(arkName, name, "", entry);
+        return name;
+    }
+    MemoryUtil.createMemory = createMemory;
+    async function removeMemory(arkName, name) {
+        await removeMemoryEntry(arkName, name);
+        return name;
+    }
+    MemoryUtil.removeMemory = removeMemory;
+    async function removeMemoryEntry(arkName, name) {
+        try {
+            const path = NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
+            await NodeUtil.removePromise(path);
+        }
+        catch {
+        }
+        const cataloguePath = NodeUtil.getPath(arksPath, arkName, "catalogue.json");
+        await LibraryUtil.removeEntry(cataloguePath, name);
+    }
+    async function listMemories(arkName) {
+        const entries = await LibraryUtil.readEntries(cataloguePath(arkName));
+        const result = [];
+        for (const name in entries) {
+            result.push(name);
+        }
+        result.sort((a, b) => a < b ? -1 : 1);
+        return result;
+    }
+    MemoryUtil.listMemories = listMemories;
+    async function readCatalogueEntry(arkName, name) {
+        return LibraryUtil.getEntry(cataloguePath(arkName), name);
+    }
+    MemoryUtil.readCatalogueEntry = readCatalogueEntry;
+    async function writeCatalogueEntry(arkName, name, entry) {
+        await LibraryUtil.setEntry(cataloguePath(arkName), name, entry);
+        return entry;
+    }
+    MemoryUtil.writeCatalogueEntry = writeCatalogueEntry;
+    async function readMemoryFile(arkName, name) {
+        return FileUtil.readTextLocked(memoryPath(arkName, name));
+    }
+    MemoryUtil.readMemoryFile = readMemoryFile;
+    async function writeMemoryFile(arkName, name, content) {
+        await NodeUtil.makeDirPromise(NodeUtil.getPath(arksPath, arkName, "Memories"), { recursive: true });
+        await FileUtil.writeTextLocked(memoryPath(arkName, name), content);
+        return content;
+    }
+    MemoryUtil.writeMemoryFile = writeMemoryFile;
+    function cataloguePath(arkName) {
+        return NodeUtil.getPath(arksPath, arkName, "catalogue.json");
+    }
+    function memoryPath(arkName, name) {
+        return NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
+    }
+})(MemoryUtil || (MemoryUtil = {}));
+var WebService;
+(function (WebService) {
+    const adapters = {
+        "default": OllamaAdapter,
+        "ollama": OllamaAdapter
+    };
+    async function search(params, query) {
+        const adapter = adapters[params.APIType] ?? adapters["default"];
+        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
+        const input = adapter.createSearchRequestBody(params, query);
+        const data = await fetchData(`${params.APIHost}/web_search`, "POST", headers, input);
+        const results = adapter.processSearchResponseData(params, data);
+        return formatSearchResult(results, params.maxLength);
+    }
+    WebService.search = search;
+    function formatSearchResult(results, maxLength) {
+        return results.map((result) => {
+            const cleaned = TextUtil.normalizeAll(result.content);
+            const shortened = TextUtil.shortifyLineNicely(cleaned, maxLength);
+            return `Title: ${result.title}\nLink: ${result.url}\nContent:\n${shortened}`;
+        }).join("\n\n");
+    }
+    async function fetch(params, url) {
+        const adapter = adapters[params.APIType] ?? adapters["default"];
+        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
+        const input = adapter.createFetchRequestBody(params, url);
+        const data = await fetchData(`${params.APIHost}/web_fetch`, "POST", headers, input);
+        const results = adapter.processFetchResponseData(params, data);
+        return formatFetchResult(results, params.maxLength);
+    }
+    WebService.fetch = fetch;
+    function formatFetchResult(result, maxLength) {
+        const cleaned = TextUtil.normalizeAll(result.content);
+        const shortened = TextUtil.shortifyLineNicely(cleaned, maxLength);
+        const links = result.links.join("\n");
+        return `Title: ${result.title}\nContent:\n${shortened}\nLinks:\n${links}`;
+    }
+})(WebService || (WebService = {}));
+var WebWorkshop;
+(function (WebWorkshop) {
+    WebWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Web");
+    WebWorkshop.settingsPath = NodeUtil.getPath(WebWorkshop.rootPath, "settings.json");
+    WebWorkshop.defaultWebSettings = {
+        enabled: true,
+        APIType: "ollama",
+        APIHost: "https://ollama.com/api",
+        APIKey: ""
+    };
+    function getActions(params) {
+        if (params.web.enabled) {
+            return {
+                web: {
+                    fetch: fetchAction,
+                    search: searchAction,
+                    "wide-search": wideSearchAction,
+                    "deep-search": deepSearchAction
+                }
+            };
+        }
+        return {};
+    }
+    WebWorkshop.getActions = getActions;
+    async function initialize() {
+        await NodeUtil.makeDirPromise(WebWorkshop.rootPath, { recursive: true });
+        await ensureSettings();
+    }
+    WebWorkshop.initialize = initialize;
+    async function ensureSettings() {
+        await SettingsUtil.ensure(WebWorkshop.settingsPath, WebWorkshop.defaultWebSettings);
+    }
+    WebWorkshop.ensureSettings = ensureSettings;
+    async function readSettings() {
+        return SettingsUtil.read(WebWorkshop.settingsPath, WebWorkshop.defaultWebSettings);
+    }
+    WebWorkshop.readSettings = readSettings;
+    async function editSettings(overrides) {
+        return SettingsUtil.edit(WebWorkshop.settingsPath, overrides, WebWorkshop.defaultWebSettings);
+    }
+    WebWorkshop.editSettings = editSettings;
+    async function getPromptParts(params) {
+        if (params.web.enabled == false) {
+            return [];
+        }
+        return [{
+                variable: "ACTIONS",
+                description: "Web actions",
+                content: `Web Actions:
+Fetch info from the internet:
+@web-fetch <url>
+Search on the internet:
+@web-search <query>
+For many short search results:
+@web-wide-search <query>
+For many long search results:
+@web-deep-search <query>`
+            }];
+    }
+    WebWorkshop.getPromptParts = getPromptParts;
+    async function fetchAction(params, entry, args) {
+        return WebService.fetch({ ...params.web, maxLength: 8000 }, args);
+    }
+    WebWorkshop.fetchAction = fetchAction;
+    async function searchAction(params, entry, args) {
+        return WebService.search({ ...params.web, maxCount: 8, maxLength: 2000 }, args);
+    }
+    WebWorkshop.searchAction = searchAction;
+    async function wideSearchAction(params, entry, args) {
+        return WebService.search({ ...params.web, maxCount: 32, maxLength: 500 }, args);
+    }
+    WebWorkshop.wideSearchAction = wideSearchAction;
+    async function deepSearchAction(params, entry, args) {
+        return WebService.search({ ...params.web, maxCount: 32, maxLength: 5000 }, args);
+    }
+    WebWorkshop.deepSearchAction = deepSearchAction;
+})(WebWorkshop || (WebWorkshop = {}));
+var DocumentWorkshop;
+(function (DocumentWorkshop) {
+    DocumentWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Documents");
+    DocumentWorkshop.settingsPath = NodeUtil.getPath(DocumentWorkshop.rootPath, "settings.json");
+    DocumentWorkshop.cataloguePath = NodeUtil.getPath(DocumentWorkshop.rootPath, "catalogue.json");
+    DocumentWorkshop.storagePath = NodeUtil.getPath(DocumentWorkshop.rootPath, "Documents");
+    DocumentWorkshop.defaultSettings = {
+        enabled: true,
+        upload: "describe",
+        prompt: "Describe this document, plain text, no formatting.\nUse this template:\n\nTitle: [short title]\nShort: [one line summary]\n[detailed description]",
+        rawCount: 3,
+        rawLines: 10,
+        rawLength: 200
+    };
+    function getActions(params) {
+        if (params.document.enabled) {
+            return {
+                document: {
+                    list: listAction,
+                    search: searchAction,
+                    read: readAction
+                }
+            };
+        }
+        return {};
+    }
+    DocumentWorkshop.getActions = getActions;
+    async function initialize() {
+        await LibraryUtil.ensure(DocumentWorkshop.rootPath, DocumentWorkshop.defaultSettings);
+        await WorkshopUtil.scheduleEvery("document-main", "1h");
+    }
+    DocumentWorkshop.initialize = initialize;
+    async function readSettings() {
+        return SettingsUtil.read(DocumentWorkshop.settingsPath, DocumentWorkshop.defaultSettings);
+    }
+    DocumentWorkshop.readSettings = readSettings;
+    async function editSettings(overrides) {
+        return SettingsUtil.edit(DocumentWorkshop.settingsPath, overrides, DocumentWorkshop.defaultSettings);
+    }
+    DocumentWorkshop.editSettings = editSettings;
+    async function getPromptParts(params) {
+        if (params.document.enabled == false) {
+            return [];
+        }
+        return [{
+                variable: "ACTIONS",
+                description: "Document actions",
+                content: `Document Actions:
+List stored documents:
+@document-list
+Search documents by words:
+@document-search <words>
+Read a document by name:
+@document-read <name>`
+            }];
+    }
+    DocumentWorkshop.getPromptParts = getPromptParts;
+    async function listAction(params, entry, args) {
+        const catalogueData = await LibraryUtil.readEntries(DocumentWorkshop.cataloguePath);
+        const parts = [];
+        for (const key in catalogueData) {
+            const entry = catalogueData[key];
+            parts.push(`document: ${key} short: ${entry.short}`);
+        }
+        const content = parts.join("\n");
+        return { type: "message", time: Date.now(), role: "env", name: "documents-list", content };
+    }
+    DocumentWorkshop.listAction = listAction;
+    async function searchAction(params, entry, args) {
+        return null;
+    }
+    DocumentWorkshop.searchAction = searchAction;
+    async function readAction(params, entry, args) {
+        const name = args.trim();
+        let key = name;
+        let item = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
+        if (item == null) {
+            key = DocumentWorkshop.parseFileName(name).name;
+            item = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, key);
+        }
+        if (item) {
+            return { type: "document", name: `${key}.${item.ext}`, content: item.long };
+        }
+        return { type: "message", time: Date.now(), role: "env", name: "document-read", content: "missing document" };
+    }
+    DocumentWorkshop.readAction = readAction;
+    async function readDocument(name, ext = null) {
+        if (ext == null) {
+            const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
+            if (entry == null) {
+                return null;
+            }
+            ext = entry.ext;
+        }
+        const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
+        return FileUtil.readTextLocked(documentPath);
+    }
+    DocumentWorkshop.readDocument = readDocument;
+    async function summarizeDocument(params, name) {
+        const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
+        if (entry == null) {
+            return null;
+        }
+        const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${entry.ext}`);
+        const data = await FileUtil.readTextLocked(documentPath);
+        if (data == null) {
+            return null;
+        }
+        const { title, short, long } = await DocumentWorkshop.describeContent(params, data);
+        const result = { ...entry, title, short, long };
+        const newName = LibraryUtil.buildName(entry.time, title);
+        if (newName != name && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, newName) == null) {
+            const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
+            await NodeUtil.renamePromise(documentPath, newPath);
+            await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, name);
+            await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, newName, result);
+            return result;
+        }
+        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, result);
+        return result;
+    }
+    DocumentWorkshop.summarizeDocument = summarizeDocument;
+    async function onWakeUp(params) {
+        const settings = await DocumentWorkshop.readSettings();
+        if (settings.enabled) {
+        }
+    }
+    DocumentWorkshop.onWakeUp = onWakeUp;
+    async function processDocument(params, entry) {
+        const settings = await DocumentWorkshop.readSettings();
+        const { ext, data } = DocumentWorkshop.parseContent(entry.content);
+        if (settings.upload == "raw") {
+            return { ...entry, content: data };
+        }
+        const parts = await LibraryUtil.nextParts(DocumentWorkshop.cataloguePath);
+        const name = `${parts.year}-${parts.month}-${parts.day}-${parts.padded}`;
+        const time = parts.time;
+        if (settings.upload == "save") {
+            const long = TextUtil.shortifyTextNicely(data, settings.rawLines, settings.rawLength);
+            const short = "An uploaded document.";
+            await DocumentWorkshop.saveDocument(name, ext, data);
+            await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short, long });
+            return { type: "document", name: `${name}.${ext}`, content: long };
+        }
+        params.handler.streamInfo("Describing document:");
+        const { title, short, long } = await describeContent(params, data);
+        const base = `${name}-${title}`;
+        await DocumentWorkshop.saveDocument(base, ext, data);
+        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, base, { time, ext, title, short, long });
+        return { type: "document", name: `${base}.${ext}`, content: long };
+    }
+    DocumentWorkshop.processDocument = processDocument;
+    async function convertArkDocument(params, entry, template, needsDocument) {
+        if (entry.name == "raw") {
+            if (needsDocument) {
+                return { role: "user", content: ContextUtil.entryToText(entry, template) };
+            }
+            return { role: "user", content: ContextUtil.entryToText({ ...entry, content: "" }, template) };
+        }
+        let content = entry.content;
+        if (needsDocument) {
+            const file = DocumentWorkshop.parseFileName(entry.name);
+            const full = await DocumentWorkshop.readDocument(file.name, file.ext);
+            if (full != null) {
+                content = full;
+            }
+        }
+        return { role: "user", content: ContextUtil.entryToText({ ...entry, content }, template) };
+    }
+    DocumentWorkshop.convertArkDocument = convertArkDocument;
+    function parseContent(content) {
+        const match = content.match(/^ext=([^\n]+)\ndata=([\s\S]+)/);
+        if (match) {
+            return { ext: match[1], data: match[2] };
+        }
+        return { ext: "txt", data: content };
+    }
+    DocumentWorkshop.parseContent = parseContent;
+    async function saveDocument(name, ext, data) {
+        await NodeUtil.makeDirPromise(DocumentWorkshop.storagePath, { recursive: true });
+        const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
+        await FileUtil.writeTextLocked(documentPath, data);
+    }
+    DocumentWorkshop.saveDocument = saveDocument;
+    async function describeContent(params, data) {
+        const values = await DocumentWorkshop.generateDescription(params, data);
+        const title = resolveName(values.title) || "Untitled";
+        const short = values.short || "An uploaded document.";
+        const long = values.long.trim();
+        return { title, short, long };
+    }
+    DocumentWorkshop.describeContent = describeContent;
+    function parseFileName(fileName) {
+        const dot = (fileName ?? "").lastIndexOf(".");
+        if (dot < 0) {
+            return { name: fileName, ext: null };
+        }
+        return { name: fileName.slice(0, dot), ext: fileName.slice(dot + 1) };
+    }
+    DocumentWorkshop.parseFileName = parseFileName;
+    function resolveName(name) {
+        const words = (name ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        const joined = words.join("-");
+        if (joined.length <= 80) {
+            return joined;
+        }
+        const cut = joined.slice(0, 80);
+        const lastDash = cut.lastIndexOf("-");
+        return lastDash < 0 ? cut : cut.slice(0, lastDash);
+    }
+    DocumentWorkshop.resolveName = resolveName;
+    async function generateDescription(params, data) {
+        const prompt = params.document.prompt;
+        const context = [{ role: "user", content: data }];
+        const model = ModelUtil.resolve(params, params.generate.smallModel);
+        const fields = {
+            title: { name: "Title", description: "short title" },
+            short: { name: "Short", description: "one line summary" },
+            long: { name: null, description: "detailed description of the document" }
+        };
+        return GenerateUtil.generateFields(params, model, prompt, context, fields);
+    }
+    DocumentWorkshop.generateDescription = generateDescription;
+    async function listDocuments() {
+        const catalogueData = await LibraryUtil.readEntries(DocumentWorkshop.cataloguePath);
+        const result = [];
+        for (const name in catalogueData) {
+            result.push({ name, ext: catalogueData[name].ext ?? "md" });
+        }
+        result.sort((a, b) => a.name < b.name ? -1 : 1);
+        return result;
+    }
+    DocumentWorkshop.listDocuments = listDocuments;
+    async function readCatalogueEntry(name) {
+        return LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
+    }
+    DocumentWorkshop.readCatalogueEntry = readCatalogueEntry;
+    async function writeCatalogueEntry(name, entry) {
+        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, entry);
+        return entry;
+    }
+    DocumentWorkshop.writeCatalogueEntry = writeCatalogueEntry;
+    async function writeDocument(name, ext, content) {
+        await DocumentWorkshop.saveDocument(name, ext, content);
+        return content;
+    }
+    DocumentWorkshop.writeDocument = writeDocument;
+    async function createDocument() {
+        const { year, month, day, time, padded } = await LibraryUtil.nextParts(DocumentWorkshop.cataloguePath);
+        const name = `${year}-${month}-${day}-${padded}`;
+        const ext = "md";
+        await DocumentWorkshop.saveDocument(name, ext, "");
+        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short: "", long: "" });
+        return { name, ext };
+    }
+    DocumentWorkshop.createDocument = createDocument;
+    async function renameDocument(oldName, newName) {
+        const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, oldName);
+        if (entry == null) {
+            return null;
+        }
+        const dot = newName.lastIndexOf(".");
+        const typed = dot > 0 ? newName.slice(0, dot) : newName;
+        const ext = dot > 0 ? newName.slice(dot + 1) : entry.ext;
+        const name = LibraryUtil.buildName(entry.time, typed);
+        if (name != oldName && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name)) {
+            return null;
+        }
+        const oldPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${oldName}.${entry.ext}`);
+        const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
+        await NodeUtil.renamePromise(oldPath, newPath);
+        await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, oldName);
+        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { ...entry, ext });
+        return { name, ext };
+    }
+    DocumentWorkshop.renameDocument = renameDocument;
+    async function uploadDocument(ext, data) {
+        const { year, month, day, time, padded } = await LibraryUtil.nextParts(DocumentWorkshop.cataloguePath);
+        const name = `${year}-${month}-${day}-${padded}`;
+        await DocumentWorkshop.saveDocument(name, ext, data);
+        await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { time, ext, short: "", long: "" });
+        return { name, ext };
+    }
+    DocumentWorkshop.uploadDocument = uploadDocument;
+    async function removeDocument(name) {
+        const entry = await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name);
+        if (entry) {
+            try {
+                await NodeUtil.removePromise(NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${entry.ext}`));
+            }
+            catch {
+            }
+        }
+        await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, name);
+        return name;
+    }
+    DocumentWorkshop.removeDocument = removeDocument;
+})(DocumentWorkshop || (DocumentWorkshop = {}));
+var TODOWorkshop;
+(function (TODOWorkshop) {
+    TODOWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/TODOs");
+    TODOWorkshop.settingsPath = NodeUtil.getPath(TODOWorkshop.rootPath, "settings.json");
+    TODOWorkshop.defaultSettings = {
+        enabled: true,
+        lastIndex: 0
+    };
+    function getActions(params) {
+        if (params.todo.enabled) {
+            return {
+                todo: {
+                    add: TODOWorkshop.addAction,
+                    list: TODOWorkshop.listAction,
+                    cats: TODOWorkshop.catsAction,
+                    done: TODOWorkshop.doneAction,
+                    edit: TODOWorkshop.editAction,
+                    remove: TODOWorkshop.removeAction,
+                    remind: TODOWorkshop.remindAction,
+                    cancel: TODOWorkshop.cancelAction
+                }
+            };
+        }
+        return {};
+    }
+    TODOWorkshop.getActions = getActions;
+    async function initialize() {
+        await NodeUtil.makeDirPromise(TODOWorkshop.rootPath, { recursive: true });
+        await SettingsUtil.ensure(TODOWorkshop.settingsPath, TODOWorkshop.defaultSettings);
+    }
+    TODOWorkshop.initialize = initialize;
+    async function readSettings() {
+        return SettingsUtil.read(TODOWorkshop.settingsPath, TODOWorkshop.defaultSettings);
+    }
+    TODOWorkshop.readSettings = readSettings;
+    async function editSettings(overrides) {
+        return SettingsUtil.edit(TODOWorkshop.settingsPath, overrides, TODOWorkshop.defaultSettings);
+    }
+    TODOWorkshop.editSettings = editSettings;
+    async function getPromptParts(params) {
+        if (params.todo.enabled == false) {
+            return [];
+        }
+        return [{
+                variable: "ACTIONS",
+                description: "TODO actions",
+                content: `TODO Actions:
+Create a TODO:
+@todo-add [cat=name] [due=when] [repeat=every] <text>
+List TODO categories:
+@todo-cats
+List TODOs:
+@todo-list [cat=name] [words]
+Mark a TODO done:
+@todo-done <id>
+Edit a TODO:
+@todo-edit <id> [category=name] [due=when] [repeat=every] [text]
+Remove a TODO:
+@todo-remove <id>
+Schedule a reminder:
+@todo-remind [time=when] [repeat=every] <message>
+Cancel a reminder:
+@todo-cancel <id>`
+            }];
+    }
+    TODOWorkshop.getPromptParts = getPromptParts;
+    async function addAction(params, entry, args) {
+        const fields = { cat: "INBOX", due: null, repeat: null };
+        const text = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+        if (text) {
+            const category = fields.cat;
+            const due = fields.due ? TODOWorkshop.parseDue(fields.due) : null;
+            const repeat = fields.repeat;
+            const todos = await TODOWorkshop.readTodos(category);
+            const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
+            const id = `${year}-${month}-${day}-${padded}`;
+            const todo = { category, text, name: id, due, repeat, done: false };
+            todos.push(todo);
+            await TODOWorkshop.writeTodos(category, todos);
+            return TODOWorkshop.infoEntry(`Created TODO:\n${TODOWorkshop.formatTodo(todo)}`);
+        }
+        return null;
+    }
+    TODOWorkshop.addAction = addAction;
+    async function listAction(params, entry, args) {
+        const fields = { cat: null };
+        const text = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+        const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+        const names = fields.cat ? [fields.cat] : await TODOWorkshop.listCategories();
+        const blocks = [];
+        for (const name of names) {
+            const lines = [];
+            for (const todo of await TODOWorkshop.readTodos(name)) {
+                if (TODOWorkshop.matchesWords(todo, words)) {
+                    lines.push(TODOWorkshop.formatTodo(todo));
+                }
+            }
+            if (lines.length) {
+                blocks.push(`${name}:\n${lines.join("\n")}`);
+            }
+        }
+        if (blocks.length == 0) {
+            return TODOWorkshop.resultEntry("todo-list", "There are no TODOs.");
+        }
+        return TODOWorkshop.resultEntry("todo-list", blocks.join("\n\n"));
+    }
+    TODOWorkshop.listAction = listAction;
+    async function catsAction(params, entry, args) {
+        const categories = await TODOWorkshop.listCategories();
+        if (categories.length == 0) {
+            return TODOWorkshop.resultEntry("todo-cats", "There are no categories.");
+        }
+        return TODOWorkshop.resultEntry("todo-cats", categories.join("\n"));
+    }
+    TODOWorkshop.catsAction = catsAction;
+    async function doneAction(params, entry, args) {
+        const id = (args ?? "").trim();
+        for (const category of await TODOWorkshop.listCategories()) {
+            const todos = await TODOWorkshop.readTodos(category);
+            for (const todo of todos) {
+                if (todo.name == id) {
+                    todo.done = true;
+                    if (todo.repeat && todo.due) {
+                        todos.push(await TODOWorkshop.repeatTodo(todo));
+                    }
+                    await TODOWorkshop.writeTodos(category, todos);
+                    return TODOWorkshop.infoEntry(`Done TODO:\n${TODOWorkshop.formatTodo(todo)}`);
+                }
+            }
+        }
+        return null;
+    }
+    TODOWorkshop.doneAction = doneAction;
+    async function editAction(params, entry, args) {
+        const parts = (args ?? "").trim().split(/[ \t]+/);
+        const id = parts.shift() ?? "";
+        for (const category of await TODOWorkshop.listCategories()) {
+            const todos = await TODOWorkshop.readTodos(category);
+            for (let index = 0; index < todos.length; ++index) {
+                if (todos[index].name == id) {
+                    const todo = todos[index];
+                    const target = TODOWorkshop.editTodo(todo, parts);
+                    if (target && target != category) {
+                        todos.splice(index, 1);
+                        await TODOWorkshop.writeTodos(category, todos);
+                        todo.category = target;
+                        const targetTodos = await TODOWorkshop.readTodos(target);
+                        targetTodos.push(todo);
+                        await TODOWorkshop.writeTodos(target, targetTodos);
+                    }
+                    else {
+                        await TODOWorkshop.writeTodos(category, todos);
+                    }
+                    return TODOWorkshop.infoEntry(`Edited TODO:\n${TODOWorkshop.formatTodo(todo)}`);
+                }
+            }
+        }
+        return null;
+    }
+    TODOWorkshop.editAction = editAction;
+    async function removeAction(params, entry, args) {
+        const id = (args ?? "").trim();
+        for (const category of await TODOWorkshop.listCategories()) {
+            const todos = await TODOWorkshop.readTodos(category);
+            for (let index = 0; index < todos.length; ++index) {
+                if (todos[index].name == id) {
+                    const todo = todos[index];
+                    todos.splice(index, 1);
+                    await TODOWorkshop.writeTodos(category, todos);
+                    return TODOWorkshop.infoEntry(`Removed TODO:\n${TODOWorkshop.formatTodo(todo)}`);
+                }
+            }
+        }
+        return null;
+    }
+    TODOWorkshop.removeAction = removeAction;
+    async function cancelAction(params, entry, args) {
+        const id = (args ?? "").trim();
+        if (id && await WorkshopUtil.removeSchedule(id)) {
+            return TODOWorkshop.infoEntry(`Canceled reminder: ${id}`);
+        }
+        return null;
+    }
+    TODOWorkshop.cancelAction = cancelAction;
+    async function remindAction(params, entry, args) {
+        const fields = { time: "1d", repeat: null };
+        const content = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+        const next = TODOWorkshop.parseDue(fields.time);
+        if (params.chatID && content && next) {
+            const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
+            const id = `${year}-${month}-${day}-${padded}`;
+            let line = `Created reminder:\n- ${content} @id=${id} @due=${next}`;
+            if (fields.repeat) {
+                line += ` @repeat=${fields.repeat}`;
+            }
+            await WorkshopUtil.scheduleAt(id, next, "onRemind", { chatID: params.chatID, content }, fields.repeat);
+            return TODOWorkshop.infoEntry(line);
+        }
+        return null;
+    }
+    TODOWorkshop.remindAction = remindAction;
+    async function onSchedule(params) {
+        const content = await TODOWorkshop.buildDueReport(Date.now());
+        if (content) {
+            await TODOWorkshop.sendReport(params.chatID, content);
+        }
+    }
+    TODOWorkshop.onSchedule = onSchedule;
+    async function onRemind(params) {
+        const content = TODOWorkshop.buildContent([params.content], "");
+        await TODOWorkshop.sendReport(params.chatID, content);
+    }
+    TODOWorkshop.onRemind = onRemind;
+    async function buildDueReport(now) {
+        const today = DateUtil.toLocalDate(now);
+        const twoDays = DateUtil.toLocalDate(now + 2 * 86400000);
+        const sevenDays = DateUtil.toLocalDate(now + 7 * 86400000);
+        const pastDue = [];
+        const dueTwo = [];
+        const dueSeven = [];
+        for (const category of await TODOWorkshop.listCategories()) {
+            for (const todo of await TODOWorkshop.readTodos(category)) {
+                if (todo.done || todo.due == null) {
+                    continue;
+                }
+                const dueDate = todo.due.slice(0, 10);
+                if (dueDate < today) {
+                    pastDue.push(todo);
+                }
+                else if (dueDate <= twoDays) {
+                    dueTwo.push(todo);
+                }
+                else if (dueDate <= sevenDays) {
+                    dueSeven.push(todo);
+                }
+            }
+        }
+        if (pastDue.length == 0 && dueTwo.length == 0 && dueSeven.length == 0) {
+            return "";
+        }
+        const parts = ["Wake up to scheduled TODO check:"];
+        TODOWorkshop.addDueSection(parts, "Past due items:", pastDue);
+        TODOWorkshop.addDueSection(parts, "Due in two days:", dueTwo);
+        TODOWorkshop.addDueSection(parts, "Due in seven days:", dueSeven);
+        return parts.join("\n\n");
+    }
+    TODOWorkshop.buildDueReport = buildDueReport;
+    function addDueSection(parts, title, todos) {
+        if (todos.length == 0) {
+            return;
+        }
+        const lines = [title];
+        for (const todo of todos) {
+            lines.push(TODOWorkshop.formatTodo(todo));
+        }
+        parts.push(lines.join("\n"));
+    }
+    TODOWorkshop.addDueSection = addDueSection;
+    async function sendReport(chatID, content) {
+        const target = await TODOWorkshop.resolveChat(chatID);
+        if (target.chatID == null) {
+            return;
+        }
+        const lock = await Mutex.lock(target.chatID);
+        try {
+            const params = await ParamsUtil.getCombinedParams(target.chatID, new AgoraStreamer(target.chatID, null));
+            await ProcessUtil.sendMessage(params, "env", "todo-report", target.notice + content, [], []);
+        }
+        finally {
+            AgoraStreamer.end(target.chatID);
+            lock.release();
+        }
+    }
+    TODOWorkshop.sendReport = sendReport;
+    async function resolveChat(chatID) {
+        if (await ChatUtil.isChatAvailable(chatID)) {
+            return { chatID, notice: "" };
+        }
+        const settings = await TODOWorkshop.readSettings();
+        const defaultChat = settings.defaultChat;
+        if (await ChatUtil.isChatAvailable(defaultChat)) {
+            return { chatID: defaultChat, notice: `Source chat ${chatID} is unavailable, sending here instead:\n` };
+        }
+        const latestChat = await ChatUtil.latestChat();
+        if (latestChat) {
+            return { chatID: latestChat, notice: `Source chat ${chatID} and default ${defaultChat} are unavailable, sending here instead:\n` };
+        }
+        return { chatID: null, notice: "" };
+    }
+    TODOWorkshop.resolveChat = resolveChat;
+    function categoryPath(category) {
+        return NodeUtil.getPath(TODOWorkshop.rootPath, `${category.replace(/\W+/g, "-")}.txt`);
+    }
+    TODOWorkshop.categoryPath = categoryPath;
+    function resultEntry(name, content) {
+        return { type: "message", time: Date.now(), role: "env", name, content };
+    }
+    TODOWorkshop.resultEntry = resultEntry;
+    function infoEntry(content) {
+        return { type: "message", time: Date.now(), role: "info", name: "todo", content };
+    }
+    TODOWorkshop.infoEntry = infoEntry;
+    async function listCategories() {
+        const result = [];
+        for (const name of await LibraryUtil.listDirectoryEntries(TODOWorkshop.rootPath)) {
+            if (name.endsWith(".txt")) {
+                result.push(name.slice(0, -4));
+            }
+        }
+        return result;
+    }
+    TODOWorkshop.listCategories = listCategories;
+    async function readCategory(category) {
+        return FileUtil.readTextLocked(TODOWorkshop.categoryPath(category));
+    }
+    TODOWorkshop.readCategory = readCategory;
+    async function readTodos(category) {
+        const content = await TODOWorkshop.readCategory(category);
+        const result = [];
+        if (content) {
+            for (const line of content.split("\n")) {
+                const entry = TODOWorkshop.parseTodo(category, line);
+                if (entry) {
+                    result.push(entry);
+                }
+            }
+        }
+        return result;
+    }
+    TODOWorkshop.readTodos = readTodos;
+    async function writeTodos(category, todos) {
+        await NodeUtil.makeDirPromise(TODOWorkshop.rootPath, { recursive: true });
+        const lines = [];
+        for (const todo of todos) {
+            lines.push(TODOWorkshop.formatTodo(todo));
+        }
+        await FileUtil.writeTextLocked(TODOWorkshop.categoryPath(category), lines.join("\n"));
+    }
+    TODOWorkshop.writeTodos = writeTodos;
+    function parseTodo(category, line) {
+        const trimmed = line.trim();
+        const done = trimmed.startsWith("+ ");
+        if (done || trimmed.startsWith("- ")) {
+            const fields = { "@id": null, "@due": null, "@repeat": null };
+            const text = TextUtil.parseMetaFields(trimmed.slice(2), fields);
+            return { category, text: text.trim(), name: fields["@id"], due: fields["@due"], repeat: fields["@repeat"], done };
+        }
+        return null;
+    }
+    TODOWorkshop.parseTodo = parseTodo;
+    function formatTodo(todo) {
+        let mark = "-";
+        if (todo.done) {
+            mark = "+";
+        }
+        let line = `${mark} ${todo.text} @id=${todo.name}`;
+        if (todo.due) {
+            line += ` @due=${todo.due}`;
+        }
+        if (todo.repeat) {
+            line += ` @repeat=${todo.repeat}`;
+        }
+        return line;
+    }
+    TODOWorkshop.formatTodo = formatTodo;
+    function matchesWords(todo, words) {
+        const text = todo.text.toLowerCase();
+        for (const word of words) {
+            if (text.includes(word) == false) {
+                return false;
+            }
+        }
+        return true;
+    }
+    TODOWorkshop.matchesWords = matchesWords;
+    function editTodo(todo, parts) {
+        const fields = {};
+        const text = TextUtil.parseMetaFields(parts.join(" "), fields);
+        if (text) {
+            todo.text = text;
+        }
+        if (fields.due) {
+            todo.due = TODOWorkshop.parseDue(fields.due);
+        }
+        if (fields.repeat) {
+            todo.repeat = fields.repeat;
+        }
+        return fields.category ?? null;
+    }
+    TODOWorkshop.editTodo = editTodo;
+    async function repeatTodo(todo) {
+        const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
+        const id = `${year}-${month}-${day}-${padded}`;
+        const due = DateUtil.advanceWhen(todo.due, todo.repeat, Date.now());
+        return { ...todo, name: id, due, done: false };
+    }
+    TODOWorkshop.repeatTodo = repeatTodo;
+    function parseDue(value) {
+        return DateUtil.formatWhen(DateUtil.parseWhen(value));
+    }
+    TODOWorkshop.parseDue = parseDue;
+    function buildReminder(messages) {
+        if (messages.length == 0) {
+            return "";
+        }
+        let title = "Wake up to reminders:";
+        return [title, ...messages].join("\n");
+    }
+    TODOWorkshop.buildReminder = buildReminder;
+    function buildContent(messages, todos) {
+        const reminder = TODOWorkshop.buildReminder(messages);
+        const parts = [reminder, todos];
+        return parts.filter(part => part).join("\n\n");
+    }
+    TODOWorkshop.buildContent = buildContent;
+})(TODOWorkshop || (TODOWorkshop = {}));
 var DreamWorkshop;
 (function (DreamWorkshop) {
     DreamWorkshop.rootPath = SettingsUtil.getLocation("/ThinkTank/Agora/Dream");
@@ -6559,6 +9244,7 @@ var WorkshopUtil;
     };
     const scheduleHandlers = {
         "memory-main": MemoryUtil.onWakeUp,
+        "topic-main": TopicMatchUtil.onWakeUp,
         "image-main": ImageWorkshop.onWakeUp,
         "document-main": DocumentWorkshop.onWakeUp,
         "idea-main": IdeaWorkshop.onWakeUp,
@@ -7651,6 +10337,7 @@ var AgoraUtil;
         await ChatUtil.initialize();
         await ModelUtil.initialize();
         await WorkshopUtil.initialize();
+        await WorkshopUtil.scheduleEvery("topic-main", "1month");
     }
     AgoraUtil.initialize = initialize;
     async function loadModels() {
@@ -7822,29 +10509,136 @@ var AgoraUtil;
         AgoraStreamer.abort(chatID);
     }
     AgoraUtil.abortChat = abortChat;
-    async function readRawGlobalSettings() {
-        return ChatUtil.readRawGlobalSettings();
+    async function createDocument() {
+        return DocumentWorkshop.createDocument();
     }
-    AgoraUtil.readRawGlobalSettings = readRawGlobalSettings;
-    async function readRawChatSettings(chatID) {
-        return ChatUtil.readRawChatSettings(chatID);
+    AgoraUtil.createDocument = createDocument;
+    async function writeDocumentFile(name, ext, content) {
+        return DocumentWorkshop.writeDocument(name, ext, content);
     }
-    AgoraUtil.readRawChatSettings = readRawChatSettings;
+    AgoraUtil.writeDocumentFile = writeDocumentFile;
+    async function listModels() {
+        return ModelUtil.getModelNames();
+    }
+    AgoraUtil.listModels = listModels;
+})(AgoraUtil || (AgoraUtil = {}));
+var PromptUtil;
+(function (PromptUtil) {
+    const agoraPath = SettingsUtil.getLocation("/ThinkTank/Agora");
+    const promptsPath = NodeUtil.getPath(agoraPath, "Prompts");
+    const arksPath = NodeUtil.getPath(agoraPath, "Arks");
+    async function listPrompts() {
+        const result = { global: await listMarkdown(promptsPath), arks: {} };
+        for (const arkName of await ArkUtil.getArkNames()) {
+            result.arks[arkName] = await listMarkdown(NodeUtil.getPath(arksPath, arkName));
+        }
+        return result;
+    }
+    PromptUtil.listPrompts = listPrompts;
+    async function readPrompt(arkName, name) {
+        return FileUtil.readTextLocked(getPromptPath(arkName, name));
+    }
+    PromptUtil.readPrompt = readPrompt;
+    async function writePrompt(arkName, name, content) {
+        await FileUtil.writeTextLocked(getPromptPath(arkName, name), content);
+        return content;
+    }
+    PromptUtil.writePrompt = writePrompt;
+    function getPromptPath(arkName, name) {
+        if (arkName) {
+            return NodeUtil.getPath(arksPath, arkName, name);
+        }
+        return NodeUtil.getPath(promptsPath, name);
+    }
+    async function listMarkdown(root) {
+        const result = [];
+        for (const name of await LibraryUtil.listDirectoryEntries(root)) {
+            if (name.endsWith(".md")) {
+                result.push(name);
+            }
+        }
+        result.sort();
+        return result;
+    }
+})(PromptUtil || (PromptUtil = {}));
+var EditArks;
+(function (EditArks) {
+    async function handlePrompts(requestData, response) {
+        return listPrompts();
+    }
+    EditArks.handlePrompts = handlePrompts;
+    async function handlePrompt(requestData, response) {
+        if (requestData.content == null) {
+            return readPrompt(requestData.arkName, requestData.name);
+        }
+        return writePrompt(requestData.arkName, requestData.name, requestData.content);
+    }
+    EditArks.handlePrompt = handlePrompt;
+    async function handleArk(requestData, response) {
+        if (requestData.create) {
+            return createArk(requestData.name);
+        }
+        if (requestData.remove) {
+            return removeArk(requestData.name);
+        }
+        return null;
+    }
+    EditArks.handleArk = handleArk;
     async function readRawArkSettings(arkName) {
         return ArkUtil.readRawArkSettings(arkName);
     }
-    AgoraUtil.readRawArkSettings = readRawArkSettings;
+    EditArks.readRawArkSettings = readRawArkSettings;
+    async function listPrompts() {
+        return PromptUtil.listPrompts();
+    }
+    EditArks.listPrompts = listPrompts;
+    async function readPrompt(arkName, name) {
+        return PromptUtil.readPrompt(arkName, name);
+    }
+    EditArks.readPrompt = readPrompt;
+    async function writePrompt(arkName, name, content) {
+        return PromptUtil.writePrompt(arkName, name, content);
+    }
+    EditArks.writePrompt = writePrompt;
     async function createArk(name) {
         const result = await ArkUtil.createArk(name);
         await DreamWorkshop.scheduleArk(name);
         return result;
     }
-    AgoraUtil.createArk = createArk;
+    EditArks.createArk = createArk;
     async function removeArk(name) {
         await WorkshopUtil.removeSchedule(`dream-${name}`);
         return ArkUtil.removeArk(name);
     }
-    AgoraUtil.removeArk = removeArk;
+    EditArks.removeArk = removeArk;
+})(EditArks || (EditArks = {}));
+var EditChats;
+(function (EditChats) {
+    async function handleRawSettings(requestData, response) {
+        if (requestData.chatID) {
+            return readRawChatSettings(requestData.chatID);
+        }
+        if (requestData.arkName) {
+            return EditArks.readRawArkSettings(requestData.arkName);
+        }
+        return readRawGlobalSettings();
+    }
+    EditChats.handleRawSettings = handleRawSettings;
+    async function readRawGlobalSettings() {
+        return ChatUtil.readRawGlobalSettings();
+    }
+    EditChats.readRawGlobalSettings = readRawGlobalSettings;
+    async function readRawChatSettings(chatID) {
+        return ChatUtil.readRawChatSettings(chatID);
+    }
+    EditChats.readRawChatSettings = readRawChatSettings;
+})(EditChats || (EditChats = {}));
+var EditContext;
+(function (EditContext) {
+    async function handleContextEntry(requestData, response) {
+        return setContextEntry(requestData.chatID, requestData.index, requestData.entry);
+    }
+    EditContext.handleContextEntry = handleContextEntry;
     async function setContextEntry(chatID, index, entry) {
         AgoraStreamer.abort(chatID);
         const lock = await Mutex.lock(chatID);
@@ -7860,263 +10654,10 @@ var AgoraUtil;
             lock.release();
         }
     }
-    AgoraUtil.setContextEntry = setContextEntry;
-    async function listPrompts() {
-        return PromptUtil.listPrompts();
-    }
-    AgoraUtil.listPrompts = listPrompts;
-    async function readPrompt(arkName, name) {
-        return PromptUtil.readPrompt(arkName, name);
-    }
-    AgoraUtil.readPrompt = readPrompt;
-    async function writePrompt(arkName, name, content) {
-        return PromptUtil.writePrompt(arkName, name, content);
-    }
-    AgoraUtil.writePrompt = writePrompt;
-    async function listDocuments() {
-        return DocumentWorkshop.listDocuments();
-    }
-    AgoraUtil.listDocuments = listDocuments;
-    async function createDocument() {
-        return DocumentWorkshop.createDocument();
-    }
-    AgoraUtil.createDocument = createDocument;
-    async function renameDocument(oldName, newName) {
-        return DocumentWorkshop.renameDocument(oldName, newName);
-    }
-    AgoraUtil.renameDocument = renameDocument;
-    async function readDocumentEntry(name) {
-        return DocumentWorkshop.readCatalogueEntry(name);
-    }
-    AgoraUtil.readDocumentEntry = readDocumentEntry;
-    async function writeDocumentEntry(name, entry) {
-        return DocumentWorkshop.writeCatalogueEntry(name, entry);
-    }
-    AgoraUtil.writeDocumentEntry = writeDocumentEntry;
-    async function readDocumentFile(name, ext) {
-        return DocumentWorkshop.readDocument(name, ext);
-    }
-    AgoraUtil.readDocumentFile = readDocumentFile;
-    async function writeDocumentFile(name, ext, content) {
-        return DocumentWorkshop.writeDocument(name, ext, content);
-    }
-    AgoraUtil.writeDocumentFile = writeDocumentFile;
-    async function summarizeDocument(name, response) {
-        return summarizeWith(response, params => DocumentWorkshop.summarizeDocument(params, name));
-    }
-    AgoraUtil.summarizeDocument = summarizeDocument;
-    async function uploadDocument(ext, data) {
-        return DocumentWorkshop.uploadDocument(ext, data);
-    }
-    AgoraUtil.uploadDocument = uploadDocument;
-    async function removeDocument(name) {
-        return DocumentWorkshop.removeDocument(name);
-    }
-    AgoraUtil.removeDocument = removeDocument;
-    async function listMemories(arkName) {
-        return MemoryUtil.listMemories(arkName);
-    }
-    AgoraUtil.listMemories = listMemories;
-    async function readMemoryEntry(arkName, name) {
-        return MemoryUtil.readCatalogueEntry(arkName, name);
-    }
-    AgoraUtil.readMemoryEntry = readMemoryEntry;
-    async function writeMemoryEntry(arkName, name, entry) {
-        return MemoryUtil.writeCatalogueEntry(arkName, name, entry);
-    }
-    AgoraUtil.writeMemoryEntry = writeMemoryEntry;
-    async function readMemoryFile(arkName, name) {
-        return MemoryUtil.readMemoryFile(arkName, name);
-    }
-    AgoraUtil.readMemoryFile = readMemoryFile;
-    async function writeMemoryFile(arkName, name, content) {
-        return MemoryUtil.writeMemoryFile(arkName, name, content);
-    }
-    AgoraUtil.writeMemoryFile = writeMemoryFile;
-    async function createMemory(arkName) {
-        return MemoryUtil.createMemory(arkName);
-    }
-    AgoraUtil.createMemory = createMemory;
-    async function removeMemory(arkName, name) {
-        return MemoryUtil.removeMemory(arkName, name);
-    }
-    AgoraUtil.removeMemory = removeMemory;
-    async function listModels() {
-        return ModelUtil.getModelNames();
-    }
-    AgoraUtil.listModels = listModels;
-    async function readModel(name) {
-        return ModelUtil.readModel(name);
-    }
-    AgoraUtil.readModel = readModel;
-    async function writeModel(name, model) {
-        return ModelUtil.writeModel(name, model);
-    }
-    AgoraUtil.writeModel = writeModel;
-    async function createModel(name) {
-        return ModelUtil.createModel(name);
-    }
-    AgoraUtil.createModel = createModel;
-    async function renameModel(oldName, newName) {
-        return ModelUtil.renameModel(oldName, newName);
-    }
-    AgoraUtil.renameModel = renameModel;
-    async function removeModel(name) {
-        return ModelUtil.removeModel(name);
-    }
-    AgoraUtil.removeModel = removeModel;
-    async function listImages() {
-        return ImageWorkshop.listImages();
-    }
-    AgoraUtil.listImages = listImages;
-    async function readImageEntry(name) {
-        return ImageWorkshop.readCatalogueEntry(name);
-    }
-    AgoraUtil.readImageEntry = readImageEntry;
-    async function writeImageEntry(name, entry) {
-        return ImageWorkshop.writeCatalogueEntry(name, entry);
-    }
-    AgoraUtil.writeImageEntry = writeImageEntry;
-    async function uploadImage(ext, data) {
-        return ImageWorkshop.uploadImage(ext, data);
-    }
-    AgoraUtil.uploadImage = uploadImage;
-    async function renameImage(oldName, newName) {
-        return ImageWorkshop.renameImage(oldName, newName);
-    }
-    AgoraUtil.renameImage = renameImage;
-    async function removeImage(name) {
-        return ImageWorkshop.removeImage(name);
-    }
-    AgoraUtil.removeImage = removeImage;
-    async function summarizeImage(name, response) {
-        return summarizeWith(response, params => ImageWorkshop.summarizeImage(params, name));
-    }
-    AgoraUtil.summarizeImage = summarizeImage;
-    async function listTodos() {
-        return TodoUtil.listTodos();
-    }
-    AgoraUtil.listTodos = listTodos;
-    async function readTodo(name) {
-        return TodoUtil.readTodo(name);
-    }
-    AgoraUtil.readTodo = readTodo;
-    async function writeTodo(name, content) {
-        return TodoUtil.writeTodo(name, content);
-    }
-    AgoraUtil.writeTodo = writeTodo;
-    async function createTodo(name) {
-        return TodoUtil.createTodo(name);
-    }
-    AgoraUtil.createTodo = createTodo;
-    async function renameTodo(oldName, newName) {
-        return TodoUtil.renameTodo(oldName, newName);
-    }
-    AgoraUtil.renameTodo = renameTodo;
-    async function removeTodo(name) {
-        return TodoUtil.removeTodo(name);
-    }
-    AgoraUtil.removeTodo = removeTodo;
-    async function listIdeas() {
-        return { ideas: await IdeaWorkshop.listIdeas(), inbox: await IdeaWorkshop.listInboxNames() };
-    }
-    AgoraUtil.listIdeas = listIdeas;
-    async function createIdea(name, description) {
-        return IdeaWorkshop.createIdea(name, description);
-    }
-    AgoraUtil.createIdea = createIdea;
-    async function renameIdea(oldName, newName) {
-        return IdeaWorkshop.renameIdea(oldName, newName);
-    }
-    AgoraUtil.renameIdea = renameIdea;
-    async function renameIdeaEntry(name, key, title) {
-        return IdeaWorkshop.renameEntry(name, key, title);
-    }
-    AgoraUtil.renameIdeaEntry = renameIdeaEntry;
-    async function removeIdea(name) {
-        return IdeaWorkshop.removeIdea(name);
-    }
-    AgoraUtil.removeIdea = removeIdea;
-    async function readIdeaSettings() {
-        const settings = await IdeaWorkshop.readSettings();
-        delete settings.lastIndex;
-        delete settings.prompt;
-        return settings;
-    }
-    AgoraUtil.readIdeaSettings = readIdeaSettings;
-    async function writeIdeaSettings(setting) {
-        const clean = { ...setting };
-        delete clean.lastIndex;
-        delete clean.prompt;
-        const result = await IdeaWorkshop.editSettings(clean);
-        delete result.lastIndex;
-        delete result.prompt;
-        return result;
-    }
-    AgoraUtil.writeIdeaSettings = writeIdeaSettings;
-    async function readIdeaSummary(name) {
-        const summary = await IdeaWorkshop.readSummary(name);
-        return summary ?? "";
-    }
-    AgoraUtil.readIdeaSummary = readIdeaSummary;
-    async function writeIdeaSummary(name, content) {
-        return IdeaWorkshop.writeSummary(name, content);
-    }
-    AgoraUtil.writeIdeaSummary = writeIdeaSummary;
-    async function readIdeaDescription(name) {
-        return IdeaWorkshop.readDescriptionFile(name);
-    }
-    AgoraUtil.readIdeaDescription = readIdeaDescription;
-    async function writeIdeaDescription(name, content) {
-        return IdeaWorkshop.writeDescription(name, content);
-    }
-    AgoraUtil.writeIdeaDescription = writeIdeaDescription;
-    async function readIdeaCatalogue(name) {
-        return IdeaWorkshop.readCatalogue(name);
-    }
-    AgoraUtil.readIdeaCatalogue = readIdeaCatalogue;
-    async function writeIdeaCatalogue(name, catalogue) {
-        return IdeaWorkshop.writeCatalogue(name, catalogue);
-    }
-    AgoraUtil.writeIdeaCatalogue = writeIdeaCatalogue;
-    async function readIdeaEntry(name, key) {
-        return IdeaWorkshop.readIdeaEntry(name, key);
-    }
-    AgoraUtil.readIdeaEntry = readIdeaEntry;
-    async function writeIdeaEntry(name, key, content) {
-        return IdeaWorkshop.writeIdeaEntry(name, key, content);
-    }
-    AgoraUtil.writeIdeaEntry = writeIdeaEntry;
-    async function readIdeaInbox(name) {
-        return IdeaWorkshop.readInbox(name);
-    }
-    AgoraUtil.readIdeaInbox = readIdeaInbox;
-    async function writeIdeaInbox(name, content) {
-        return IdeaWorkshop.writeInbox(name, content);
-    }
-    AgoraUtil.writeIdeaInbox = writeIdeaInbox;
-    async function uploadIdeaInbox(data, sort, ext) {
-        const name = ext ? await IdeaWorkshop.uploadInboxImage(ext, data) : await IdeaWorkshop.uploadInbox(data);
-        if (name == null) {
-            return null;
-        }
-        if (sort) {
-            return { name, report: await IdeaWorkshop.sortInboxItem(name) };
-        }
-        return { name, report: null };
-    }
-    AgoraUtil.uploadIdeaInbox = uploadIdeaInbox;
-    async function removeIdeaInbox(name) {
-        return IdeaWorkshop.removeInbox(name);
-    }
-    AgoraUtil.removeIdeaInbox = removeIdeaInbox;
-    async function summarizeIdea(name, key, response) {
-        if (key) {
-            return summarizeWith(response, params => IdeaWorkshop.summarizeEntry(params, name, key));
-        }
-        return summarizeWith(response, params => IdeaWorkshop.regenerateSummaries(params, [name]));
-    }
-    AgoraUtil.summarizeIdea = summarizeIdea;
+    EditContext.setContextEntry = setContextEntry;
+})(EditContext || (EditContext = {}));
+var ContentUtil;
+(function (ContentUtil) {
     async function summarizeWith(response, task) {
         const silentID = `summarize-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
         const streamer = new AgoraStreamer(silentID, response);
@@ -8128,7 +10669,454 @@ var AgoraUtil;
             AgoraStreamer.end(silentID);
         }
     }
-})(AgoraUtil || (AgoraUtil = {}));
+    ContentUtil.summarizeWith = summarizeWith;
+})(ContentUtil || (ContentUtil = {}));
+var EditDocuments;
+(function (EditDocuments) {
+    async function handleDocuments(requestData, response) {
+        return listDocuments();
+    }
+    EditDocuments.handleDocuments = handleDocuments;
+    async function listDocuments() {
+        return DocumentWorkshop.listDocuments();
+    }
+    EditDocuments.listDocuments = listDocuments;
+    async function renameDocument(oldName, newName) {
+        return DocumentWorkshop.renameDocument(oldName, newName);
+    }
+    EditDocuments.renameDocument = renameDocument;
+    async function readDocumentEntry(name) {
+        return DocumentWorkshop.readCatalogueEntry(name);
+    }
+    EditDocuments.readDocumentEntry = readDocumentEntry;
+    async function writeDocumentEntry(name, entry) {
+        return DocumentWorkshop.writeCatalogueEntry(name, entry);
+    }
+    EditDocuments.writeDocumentEntry = writeDocumentEntry;
+    async function readDocumentFile(name, ext) {
+        return DocumentWorkshop.readDocument(name, ext);
+    }
+    EditDocuments.readDocumentFile = readDocumentFile;
+    async function summarizeDocument(name, response) {
+        return ContentUtil.summarizeWith(response, params => DocumentWorkshop.summarizeDocument(params, name));
+    }
+    EditDocuments.summarizeDocument = summarizeDocument;
+    async function uploadDocument(ext, data) {
+        return DocumentWorkshop.uploadDocument(ext, data);
+    }
+    EditDocuments.uploadDocument = uploadDocument;
+    async function removeDocument(name) {
+        return DocumentWorkshop.removeDocument(name);
+    }
+    EditDocuments.removeDocument = removeDocument;
+})(EditDocuments || (EditDocuments = {}));
+var EditIdeas;
+(function (EditIdeas) {
+    async function handleIdeas(requestData, response) {
+        return listIdeas();
+    }
+    EditIdeas.handleIdeas = handleIdeas;
+    async function handleIdea(requestData, response) {
+        if (requestData.summarize) {
+            response.writeHead(200, CTTEXT);
+            await summarizeIdea(requestData.name, requestData.key, response);
+            response.end();
+            return;
+        }
+        if (requestData.create) {
+            return { name: await createIdea(requestData.name, requestData.description) };
+        }
+        if (requestData.upload) {
+            return uploadIdeaInbox(requestData.data, requestData.sort, requestData.ext);
+        }
+        if (requestData.rename) {
+            if (requestData.key) {
+                return { name: await renameIdeaEntry(requestData.name, requestData.key, requestData.title) };
+            }
+            return { name: await renameIdea(requestData.oldName, requestData.newName) };
+        }
+        if (requestData.remove) {
+            if (requestData.inbox) {
+                return { name: await removeIdeaInbox(requestData.name) };
+            }
+            return { name: await removeIdea(requestData.name) };
+        }
+        if (requestData.kind == "settings") {
+            if (requestData.setting == null) {
+                return readIdeaSettings();
+            }
+            return writeIdeaSettings(requestData.setting);
+        }
+        if (requestData.kind == "summary") {
+            if (requestData.content == null) {
+                return readIdeaSummary(requestData.name);
+            }
+            return writeIdeaSummary(requestData.name, requestData.content);
+        }
+        if (requestData.kind == "description") {
+            if (requestData.content == null) {
+                return readIdeaDescription(requestData.name);
+            }
+            return writeIdeaDescription(requestData.name, requestData.content);
+        }
+        if (requestData.kind == "catalogue") {
+            if (requestData.content == null) {
+                return readIdeaCatalogue(requestData.name);
+            }
+            return writeIdeaCatalogue(requestData.name, requestData.content);
+        }
+        if (requestData.kind == "entry") {
+            if (requestData.content == null) {
+                return readIdeaEntry(requestData.name, requestData.key);
+            }
+            return writeIdeaEntry(requestData.name, requestData.key, requestData.content);
+        }
+        if (requestData.kind == "inbox") {
+            if (requestData.content == null) {
+                return readIdeaInbox(requestData.name);
+            }
+            return writeIdeaInbox(requestData.name, requestData.content);
+        }
+        return null;
+    }
+    EditIdeas.handleIdea = handleIdea;
+    async function listIdeas() {
+        return { ideas: await IdeaWorkshop.listIdeas(), inbox: await IdeaWorkshop.listInboxNames() };
+    }
+    EditIdeas.listIdeas = listIdeas;
+    async function createIdea(name, description) {
+        return IdeaWorkshop.createIdea(name, description);
+    }
+    EditIdeas.createIdea = createIdea;
+    async function renameIdea(oldName, newName) {
+        return IdeaWorkshop.renameIdea(oldName, newName);
+    }
+    EditIdeas.renameIdea = renameIdea;
+    async function renameIdeaEntry(name, key, title) {
+        return IdeaWorkshop.renameEntry(name, key, title);
+    }
+    EditIdeas.renameIdeaEntry = renameIdeaEntry;
+    async function removeIdea(name) {
+        return IdeaWorkshop.removeIdea(name);
+    }
+    EditIdeas.removeIdea = removeIdea;
+    async function readIdeaSettings() {
+        const settings = await IdeaWorkshop.readSettings();
+        delete settings.lastIndex;
+        delete settings.prompt;
+        return settings;
+    }
+    EditIdeas.readIdeaSettings = readIdeaSettings;
+    async function writeIdeaSettings(setting) {
+        const clean = { ...setting };
+        delete clean.lastIndex;
+        delete clean.prompt;
+        const result = await IdeaWorkshop.editSettings(clean);
+        delete result.lastIndex;
+        delete result.prompt;
+        return result;
+    }
+    EditIdeas.writeIdeaSettings = writeIdeaSettings;
+    async function readIdeaSummary(name) {
+        const summary = await IdeaWorkshop.readSummary(name);
+        return summary ?? "";
+    }
+    EditIdeas.readIdeaSummary = readIdeaSummary;
+    async function writeIdeaSummary(name, content) {
+        return IdeaWorkshop.writeSummary(name, content);
+    }
+    EditIdeas.writeIdeaSummary = writeIdeaSummary;
+    async function readIdeaDescription(name) {
+        return IdeaWorkshop.readDescriptionFile(name);
+    }
+    EditIdeas.readIdeaDescription = readIdeaDescription;
+    async function writeIdeaDescription(name, content) {
+        return IdeaWorkshop.writeDescription(name, content);
+    }
+    EditIdeas.writeIdeaDescription = writeIdeaDescription;
+    async function readIdeaCatalogue(name) {
+        return IdeaWorkshop.readCatalogue(name);
+    }
+    EditIdeas.readIdeaCatalogue = readIdeaCatalogue;
+    async function writeIdeaCatalogue(name, catalogue) {
+        return IdeaWorkshop.writeCatalogue(name, catalogue);
+    }
+    EditIdeas.writeIdeaCatalogue = writeIdeaCatalogue;
+    async function readIdeaEntry(name, key) {
+        return IdeaWorkshop.readIdeaEntry(name, key);
+    }
+    EditIdeas.readIdeaEntry = readIdeaEntry;
+    async function writeIdeaEntry(name, key, content) {
+        return IdeaWorkshop.writeIdeaEntry(name, key, content);
+    }
+    EditIdeas.writeIdeaEntry = writeIdeaEntry;
+    async function readIdeaInbox(name) {
+        return IdeaWorkshop.readInbox(name);
+    }
+    EditIdeas.readIdeaInbox = readIdeaInbox;
+    async function writeIdeaInbox(name, content) {
+        return IdeaWorkshop.writeInbox(name, content);
+    }
+    EditIdeas.writeIdeaInbox = writeIdeaInbox;
+    async function uploadIdeaInbox(data, sort, ext) {
+        const name = ext ? await IdeaWorkshop.uploadInboxImage(ext, data) : await IdeaWorkshop.uploadInbox(data);
+        if (name == null) {
+            return null;
+        }
+        if (sort) {
+            return { name, report: await IdeaWorkshop.sortInboxItem(name) };
+        }
+        return { name, report: null };
+    }
+    EditIdeas.uploadIdeaInbox = uploadIdeaInbox;
+    async function removeIdeaInbox(name) {
+        return IdeaWorkshop.removeInbox(name);
+    }
+    EditIdeas.removeIdeaInbox = removeIdeaInbox;
+    async function summarizeIdea(name, key, response) {
+        if (key) {
+            return ContentUtil.summarizeWith(response, params => IdeaWorkshop.summarizeEntry(params, name, key));
+        }
+        return ContentUtil.summarizeWith(response, params => IdeaWorkshop.regenerateSummaries(params, [name]));
+    }
+    EditIdeas.summarizeIdea = summarizeIdea;
+})(EditIdeas || (EditIdeas = {}));
+var EditImages;
+(function (EditImages) {
+    async function handleImages(requestData, response) {
+        return listImages();
+    }
+    EditImages.handleImages = handleImages;
+    async function handleImage(requestData, response) {
+        if (requestData.summarize) {
+            response.writeHead(200, CTTEXT);
+            await summarizeImage(requestData.name, response);
+            response.end();
+            return;
+        }
+        if (requestData.upload) {
+            return uploadImage(requestData.ext, requestData.data);
+        }
+        if (requestData.rename) {
+            return renameImage(requestData.oldName, requestData.newName);
+        }
+        if (requestData.remove) {
+            return removeImage(requestData.name);
+        }
+        if (requestData.entry == null) {
+            return readImageEntry(requestData.name);
+        }
+        return writeImageEntry(requestData.name, requestData.entry);
+    }
+    EditImages.handleImage = handleImage;
+    async function listImages() {
+        return ImageWorkshop.listImages();
+    }
+    EditImages.listImages = listImages;
+    async function readImageEntry(name) {
+        return ImageWorkshop.readCatalogueEntry(name);
+    }
+    EditImages.readImageEntry = readImageEntry;
+    async function writeImageEntry(name, entry) {
+        return ImageWorkshop.writeCatalogueEntry(name, entry);
+    }
+    EditImages.writeImageEntry = writeImageEntry;
+    async function uploadImage(ext, data) {
+        return ImageWorkshop.uploadImage(ext, data);
+    }
+    EditImages.uploadImage = uploadImage;
+    async function renameImage(oldName, newName) {
+        return ImageWorkshop.renameImage(oldName, newName);
+    }
+    EditImages.renameImage = renameImage;
+    async function removeImage(name) {
+        return ImageWorkshop.removeImage(name);
+    }
+    EditImages.removeImage = removeImage;
+    async function summarizeImage(name, response) {
+        return ContentUtil.summarizeWith(response, params => ImageWorkshop.summarizeImage(params, name));
+    }
+    EditImages.summarizeImage = summarizeImage;
+})(EditImages || (EditImages = {}));
+var EditMemory;
+(function (EditMemory) {
+    async function handleMemories(requestData, response) {
+        return listMemories(requestData.arkName);
+    }
+    EditMemory.handleMemories = handleMemories;
+    async function handleMemory(requestData, response) {
+        if (requestData.create) {
+            return createMemory(requestData.arkName);
+        }
+        if (requestData.remove) {
+            return removeMemory(requestData.arkName, requestData.name);
+        }
+        if (requestData.kind == "entry") {
+            if (requestData.entry == null) {
+                return readMemoryEntry(requestData.arkName, requestData.name);
+            }
+            return writeMemoryEntry(requestData.arkName, requestData.name, requestData.entry);
+        }
+        if (requestData.content == null) {
+            return readMemoryFile(requestData.arkName, requestData.name);
+        }
+        return writeMemoryFile(requestData.arkName, requestData.name, requestData.content);
+    }
+    EditMemory.handleMemory = handleMemory;
+    async function listMemories(arkName) {
+        return MemoryUtil.listMemories(arkName);
+    }
+    EditMemory.listMemories = listMemories;
+    async function readMemoryEntry(arkName, name) {
+        return MemoryUtil.readCatalogueEntry(arkName, name);
+    }
+    EditMemory.readMemoryEntry = readMemoryEntry;
+    async function writeMemoryEntry(arkName, name, entry) {
+        return MemoryUtil.writeCatalogueEntry(arkName, name, entry);
+    }
+    EditMemory.writeMemoryEntry = writeMemoryEntry;
+    async function readMemoryFile(arkName, name) {
+        return MemoryUtil.readMemoryFile(arkName, name);
+    }
+    EditMemory.readMemoryFile = readMemoryFile;
+    async function writeMemoryFile(arkName, name, content) {
+        return MemoryUtil.writeMemoryFile(arkName, name, content);
+    }
+    EditMemory.writeMemoryFile = writeMemoryFile;
+    async function createMemory(arkName) {
+        return MemoryUtil.createMemory(arkName);
+    }
+    EditMemory.createMemory = createMemory;
+    async function removeMemory(arkName, name) {
+        return MemoryUtil.removeMemory(arkName, name);
+    }
+    EditMemory.removeMemory = removeMemory;
+})(EditMemory || (EditMemory = {}));
+var EditModels;
+(function (EditModels) {
+    async function handleModel(requestData, response) {
+        if (requestData.create) {
+            return createModel(requestData.name);
+        }
+        if (requestData.rename) {
+            return renameModel(requestData.oldName, requestData.newName);
+        }
+        if (requestData.remove) {
+            return removeModel(requestData.name);
+        }
+        if (requestData.model == null) {
+            return readModel(requestData.name);
+        }
+        return writeModel(requestData.name, requestData.model);
+    }
+    EditModels.handleModel = handleModel;
+    async function readModel(name) {
+        return ModelUtil.readModel(name);
+    }
+    EditModels.readModel = readModel;
+    async function writeModel(name, model) {
+        return ModelUtil.writeModel(name, model);
+    }
+    EditModels.writeModel = writeModel;
+    async function createModel(name) {
+        return ModelUtil.createModel(name);
+    }
+    EditModels.createModel = createModel;
+    async function renameModel(oldName, newName) {
+        return ModelUtil.renameModel(oldName, newName);
+    }
+    EditModels.renameModel = renameModel;
+    async function removeModel(name) {
+        return ModelUtil.removeModel(name);
+    }
+    EditModels.removeModel = removeModel;
+})(EditModels || (EditModels = {}));
+var TodoUtil;
+(function (TodoUtil) {
+    const todoPath = SettingsUtil.getLocation("/ThinkTank/Agora/TODOs");
+    async function listTodos() {
+        const result = [];
+        for (const name of await LibraryUtil.listDirectoryEntries(todoPath)) {
+            if (name.endsWith(".txt")) {
+                result.push(name);
+            }
+        }
+        result.sort();
+        return result;
+    }
+    TodoUtil.listTodos = listTodos;
+    async function createTodo(name) {
+        await FileUtil.writeTextLocked(NodeUtil.getPath(todoPath, name), "");
+        return name;
+    }
+    TodoUtil.createTodo = createTodo;
+    async function renameTodo(oldName, newName) {
+        await NodeUtil.renamePromise(NodeUtil.getPath(todoPath, oldName), NodeUtil.getPath(todoPath, newName));
+        return newName;
+    }
+    TodoUtil.renameTodo = renameTodo;
+    async function removeTodo(name) {
+        await NodeUtil.removePromise(NodeUtil.getPath(todoPath, name));
+        return name;
+    }
+    TodoUtil.removeTodo = removeTodo;
+    async function readTodo(name) {
+        return FileUtil.readTextLocked(NodeUtil.getPath(todoPath, name));
+    }
+    TodoUtil.readTodo = readTodo;
+    async function writeTodo(name, content) {
+        await FileUtil.writeTextLocked(NodeUtil.getPath(todoPath, name), content);
+        return content;
+    }
+    TodoUtil.writeTodo = writeTodo;
+})(TodoUtil || (TodoUtil = {}));
+var EditTodos;
+(function (EditTodos) {
+    async function handleTodos(requestData, response) {
+        return listTodos();
+    }
+    EditTodos.handleTodos = handleTodos;
+    async function handleTodo(requestData, response) {
+        if (requestData.create) {
+            return createTodo(requestData.name);
+        }
+        if (requestData.rename) {
+            return renameTodo(requestData.oldName, requestData.newName);
+        }
+        if (requestData.remove) {
+            return removeTodo(requestData.name);
+        }
+        if (requestData.content == null) {
+            return readTodo(requestData.name);
+        }
+        return writeTodo(requestData.name, requestData.content);
+    }
+    EditTodos.handleTodo = handleTodo;
+    async function listTodos() {
+        return TodoUtil.listTodos();
+    }
+    EditTodos.listTodos = listTodos;
+    async function readTodo(name) {
+        return TodoUtil.readTodo(name);
+    }
+    EditTodos.readTodo = readTodo;
+    async function writeTodo(name, content) {
+        return TodoUtil.writeTodo(name, content);
+    }
+    EditTodos.writeTodo = writeTodo;
+    async function createTodo(name) {
+        return TodoUtil.createTodo(name);
+    }
+    EditTodos.createTodo = createTodo;
+    async function renameTodo(oldName, newName) {
+        return TodoUtil.renameTodo(oldName, newName);
+    }
+    EditTodos.renameTodo = renameTodo;
+    async function removeTodo(name) {
+        return TodoUtil.removeTodo(name);
+    }
+    EditTodos.removeTodo = removeTodo;
+})(EditTodos || (EditTodos = {}));
 var AgoraServer;
 (function (AgoraServer) {
     async function handleModels(requestData, response) {
@@ -8269,13 +11257,33 @@ var AgoraServer;
         const chatID = url.searchParams.get("chatID");
         if (chatID) {
             SpeechUtil.open(chatID, TTSService.defaultSettings, response);
-            ParamsUtil.getCombinedSettings(chatID).then(settings => SpeechUtil.configure(chatID, settings.tts));
+            const settings = await ParamsUtil.getCombinedSettings(chatID);
+            SpeechUtil.configure(chatID, settings.tts);
+            if (url.searchParams.get("again")) {
+                await replayLastArk(chatID, settings.tts);
+            }
             return;
         }
         response.writeHead(400, CTTEXT);
         response.end("chatID missing");
     }
     AgoraServer.handleListen = handleListen;
+    async function replayLastArk(chatID, settings) {
+        const context = await ContextUtil.loadActive(chatID) ?? [];
+        let message = null;
+        let index = context.length;
+        while (index--) {
+            const entry = context[index];
+            if (entry.role == "ark" && entry.content) {
+                message = entry;
+                break;
+            }
+        }
+        if (message) {
+            SpeechUtil.feed(chatID, message.content, settings);
+        }
+        SpeechUtil.finish(chatID);
+    }
     async function handleSilence(requestData, response) {
         if (requestData.chatID) {
             SpeechUtil.abort(requestData.chatID);
@@ -8284,39 +11292,10 @@ var AgoraServer;
         return null;
     }
     AgoraServer.handleSilence = handleSilence;
-    async function handleRawSettings(requestData, response) {
-        if (requestData.chatID) {
-            return AgoraUtil.readRawChatSettings(requestData.chatID);
-        }
-        if (requestData.arkName) {
-            return AgoraUtil.readRawArkSettings(requestData.arkName);
-        }
-        return AgoraUtil.readRawGlobalSettings();
-    }
-    AgoraServer.handleRawSettings = handleRawSettings;
-    async function handleContextEntry(requestData, response) {
-        return AgoraUtil.setContextEntry(requestData.chatID, requestData.index, requestData.entry);
-    }
-    AgoraServer.handleContextEntry = handleContextEntry;
-    async function handlePrompts(requestData, response) {
-        return AgoraUtil.listPrompts();
-    }
-    AgoraServer.handlePrompts = handlePrompts;
-    async function handlePrompt(requestData, response) {
-        if (requestData.content == null) {
-            return AgoraUtil.readPrompt(requestData.arkName, requestData.name);
-        }
-        return AgoraUtil.writePrompt(requestData.arkName, requestData.name, requestData.content);
-    }
-    AgoraServer.handlePrompt = handlePrompt;
-    async function handleDocuments(requestData, response) {
-        return AgoraUtil.listDocuments();
-    }
-    AgoraServer.handleDocuments = handleDocuments;
     async function handleDocument(requestData, response) {
         if (requestData.summarize) {
             response.writeHead(200, CTTEXT);
-            await AgoraUtil.summarizeDocument(requestData.name, response);
+            return EditDocuments.summarizeDocument(requestData.name, response);
             response.end();
             return;
         }
@@ -8324,193 +11303,30 @@ var AgoraServer;
             return AgoraUtil.createDocument();
         }
         if (requestData.upload) {
-            return AgoraUtil.uploadDocument(requestData.ext, requestData.data);
+            return EditDocuments.uploadDocument(requestData.ext, requestData.data);
         }
         if (requestData.rename) {
-            return AgoraUtil.renameDocument(requestData.oldName, requestData.newName);
+            return EditDocuments.renameDocument(requestData.oldName, requestData.newName);
         }
         if (requestData.remove) {
-            return AgoraUtil.removeDocument(requestData.name);
+            return EditDocuments.removeDocument(requestData.name);
         }
         if (requestData.kind == "entry") {
             if (requestData.entry == null) {
-                return AgoraUtil.readDocumentEntry(requestData.name);
+                return EditDocuments.readDocumentEntry(requestData.name);
             }
-            return AgoraUtil.writeDocumentEntry(requestData.name, requestData.entry);
+            return EditDocuments.writeDocumentEntry(requestData.name, requestData.entry);
         }
         if (requestData.content == null) {
-            return AgoraUtil.readDocumentFile(requestData.name, requestData.ext);
+            return EditDocuments.readDocumentFile(requestData.name, requestData.ext);
         }
         return AgoraUtil.writeDocumentFile(requestData.name, requestData.ext, requestData.content);
     }
     AgoraServer.handleDocument = handleDocument;
-    async function handleMemories(requestData, response) {
-        return AgoraUtil.listMemories(requestData.arkName);
-    }
-    AgoraServer.handleMemories = handleMemories;
-    async function handleMemory(requestData, response) {
-        if (requestData.create) {
-            return AgoraUtil.createMemory(requestData.arkName);
-        }
-        if (requestData.remove) {
-            return AgoraUtil.removeMemory(requestData.arkName, requestData.name);
-        }
-        if (requestData.kind == "entry") {
-            if (requestData.entry == null) {
-                return AgoraUtil.readMemoryEntry(requestData.arkName, requestData.name);
-            }
-            return AgoraUtil.writeMemoryEntry(requestData.arkName, requestData.name, requestData.entry);
-        }
-        if (requestData.content == null) {
-            return AgoraUtil.readMemoryFile(requestData.arkName, requestData.name);
-        }
-        return AgoraUtil.writeMemoryFile(requestData.arkName, requestData.name, requestData.content);
-    }
-    AgoraServer.handleMemory = handleMemory;
     async function handleModelList(requestData, response) {
         return AgoraUtil.listModels();
     }
     AgoraServer.handleModelList = handleModelList;
-    async function handleModel(requestData, response) {
-        if (requestData.create) {
-            return AgoraUtil.createModel(requestData.name);
-        }
-        if (requestData.rename) {
-            return AgoraUtil.renameModel(requestData.oldName, requestData.newName);
-        }
-        if (requestData.remove) {
-            return AgoraUtil.removeModel(requestData.name);
-        }
-        if (requestData.model == null) {
-            return AgoraUtil.readModel(requestData.name);
-        }
-        return AgoraUtil.writeModel(requestData.name, requestData.model);
-    }
-    AgoraServer.handleModel = handleModel;
-    async function handleImages(requestData, response) {
-        return AgoraUtil.listImages();
-    }
-    AgoraServer.handleImages = handleImages;
-    async function handleImage(requestData, response) {
-        if (requestData.summarize) {
-            response.writeHead(200, CTTEXT);
-            await AgoraUtil.summarizeImage(requestData.name, response);
-            response.end();
-            return;
-        }
-        if (requestData.upload) {
-            return AgoraUtil.uploadImage(requestData.ext, requestData.data);
-        }
-        if (requestData.rename) {
-            return AgoraUtil.renameImage(requestData.oldName, requestData.newName);
-        }
-        if (requestData.remove) {
-            return AgoraUtil.removeImage(requestData.name);
-        }
-        if (requestData.entry == null) {
-            return AgoraUtil.readImageEntry(requestData.name);
-        }
-        return AgoraUtil.writeImageEntry(requestData.name, requestData.entry);
-    }
-    AgoraServer.handleImage = handleImage;
-    async function handleTodos(requestData, response) {
-        return AgoraUtil.listTodos();
-    }
-    AgoraServer.handleTodos = handleTodos;
-    async function handleTodo(requestData, response) {
-        if (requestData.create) {
-            return AgoraUtil.createTodo(requestData.name);
-        }
-        if (requestData.rename) {
-            return AgoraUtil.renameTodo(requestData.oldName, requestData.newName);
-        }
-        if (requestData.remove) {
-            return AgoraUtil.removeTodo(requestData.name);
-        }
-        if (requestData.content == null) {
-            return AgoraUtil.readTodo(requestData.name);
-        }
-        return AgoraUtil.writeTodo(requestData.name, requestData.content);
-    }
-    AgoraServer.handleTodo = handleTodo;
-    async function handleIdeas(requestData, response) {
-        return AgoraUtil.listIdeas();
-    }
-    AgoraServer.handleIdeas = handleIdeas;
-    async function handleIdea(requestData, response) {
-        if (requestData.summarize) {
-            response.writeHead(200, CTTEXT);
-            await AgoraUtil.summarizeIdea(requestData.name, requestData.key, response);
-            response.end();
-            return;
-        }
-        if (requestData.create) {
-            return { name: await AgoraUtil.createIdea(requestData.name, requestData.description) };
-        }
-        if (requestData.upload) {
-            return AgoraUtil.uploadIdeaInbox(requestData.data, requestData.sort, requestData.ext);
-        }
-        if (requestData.rename) {
-            if (requestData.key) {
-                return { name: await AgoraUtil.renameIdeaEntry(requestData.name, requestData.key, requestData.title) };
-            }
-            return { name: await AgoraUtil.renameIdea(requestData.oldName, requestData.newName) };
-        }
-        if (requestData.remove) {
-            if (requestData.inbox) {
-                return { name: await AgoraUtil.removeIdeaInbox(requestData.name) };
-            }
-            return { name: await AgoraUtil.removeIdea(requestData.name) };
-        }
-        if (requestData.kind == "settings") {
-            if (requestData.setting == null) {
-                return AgoraUtil.readIdeaSettings();
-            }
-            return AgoraUtil.writeIdeaSettings(requestData.setting);
-        }
-        if (requestData.kind == "summary") {
-            if (requestData.content == null) {
-                return AgoraUtil.readIdeaSummary(requestData.name);
-            }
-            return AgoraUtil.writeIdeaSummary(requestData.name, requestData.content);
-        }
-        if (requestData.kind == "description") {
-            if (requestData.content == null) {
-                return AgoraUtil.readIdeaDescription(requestData.name);
-            }
-            return AgoraUtil.writeIdeaDescription(requestData.name, requestData.content);
-        }
-        if (requestData.kind == "catalogue") {
-            if (requestData.content == null) {
-                return AgoraUtil.readIdeaCatalogue(requestData.name);
-            }
-            return AgoraUtil.writeIdeaCatalogue(requestData.name, requestData.content);
-        }
-        if (requestData.kind == "entry") {
-            if (requestData.content == null) {
-                return AgoraUtil.readIdeaEntry(requestData.name, requestData.key);
-            }
-            return AgoraUtil.writeIdeaEntry(requestData.name, requestData.key, requestData.content);
-        }
-        if (requestData.kind == "inbox") {
-            if (requestData.content == null) {
-                return AgoraUtil.readIdeaInbox(requestData.name);
-            }
-            return AgoraUtil.writeIdeaInbox(requestData.name, requestData.content);
-        }
-        return null;
-    }
-    AgoraServer.handleIdea = handleIdea;
-    async function handleArk(requestData, response) {
-        if (requestData.create) {
-            return AgoraUtil.createArk(requestData.name);
-        }
-        if (requestData.remove) {
-            return AgoraUtil.removeArk(requestData.name);
-        }
-        return null;
-    }
-    AgoraServer.handleArk = handleArk;
 })(AgoraServer || (AgoraServer = {}));
 let agoraPort = 8091;
 for (let i = 0; i < process.argv.length; ++i) {
@@ -8519,4 +11335,4 @@ for (let i = 0; i < process.argv.length; ++i) {
     }
 }
 AgoraUtil.initialize();
-startServer(agoraPort, { route: "/api/arks", handler: AgoraServer.handleArks }, { route: "/api/models", handler: AgoraServer.handleModels }, { route: "/api/chats", handler: AgoraServer.handleChats }, { route: "/api/create", handler: AgoraServer.handleCreate }, { route: "/api/copy", handler: AgoraServer.handleCopy }, { route: "/api/clear", handler: AgoraServer.handleClear }, { route: "/api/delete", handler: AgoraServer.handleDelete }, { route: "/api/archive", handler: AgoraServer.handleArchive }, { route: "/api/content/raw", handler: AgoraServer.handleRawSettings }, { route: "/api/content/context", handler: AgoraServer.handleContextEntry }, { route: "/api/content/prompts", handler: AgoraServer.handlePrompts }, { route: "/api/content/prompt", handler: AgoraServer.handlePrompt }, { route: "/api/content/ark", handler: AgoraServer.handleArk }, { route: "/api/content/documents", handler: AgoraServer.handleDocuments }, { route: "/api/content/document", handler: AgoraServer.handleDocument }, { route: "/api/content/memories", handler: AgoraServer.handleMemories }, { route: "/api/content/memory", handler: AgoraServer.handleMemory }, { route: "/api/content/models", handler: AgoraServer.handleModelList }, { route: "/api/content/model", handler: AgoraServer.handleModel }, { route: "/api/content/images", handler: AgoraServer.handleImages }, { route: "/api/content/image", handler: AgoraServer.handleImage }, { route: "/api/content/todos", handler: AgoraServer.handleTodos }, { route: "/api/content/todo", handler: AgoraServer.handleTodo }, { route: "/api/content/ideas", handler: AgoraServer.handleIdeas }, { route: "/api/content/idea", handler: AgoraServer.handleIdea }, { route: "/api/settings", handler: AgoraServer.handleSettings }, { route: "/api/context", handler: AgoraServer.handleContext }, { route: "/api/transcript", handler: AgoraServer.handleTranscript }, { route: "/api/pop", handler: AgoraServer.handlePop }, { route: "/api/send", handler: AgoraServer.handleSend }, { route: "/api/speech", handler: AgoraServer.handleSpeech }, { route: "/api/listen", handler: AgoraServer.handleListen }, { route: "/api/silence", handler: AgoraServer.handleSilence }, { route: "/api/hand", handler: AgoraServer.handleHand }, { route: "/api/abort", handler: AgoraServer.handleAbort }, { route: "/ui/images/", dir: SettingsUtil.getLocation("/ThinkTank/Agora/Images/Images/") }, { route: "/ui/content/", dir: "./web/content/" }, { route: "/ui/", dir: "./web/agora-ui/" });
+startServer(agoraPort, { route: "/api/arks", handler: AgoraServer.handleArks }, { route: "/api/models", handler: AgoraServer.handleModels }, { route: "/api/chats", handler: AgoraServer.handleChats }, { route: "/api/create", handler: AgoraServer.handleCreate }, { route: "/api/copy", handler: AgoraServer.handleCopy }, { route: "/api/clear", handler: AgoraServer.handleClear }, { route: "/api/delete", handler: AgoraServer.handleDelete }, { route: "/api/archive", handler: AgoraServer.handleArchive }, { route: "/api/content/raw", handler: EditChats.handleRawSettings }, { route: "/api/content/context", handler: EditContext.handleContextEntry }, { route: "/api/content/prompts", handler: EditArks.handlePrompts }, { route: "/api/content/prompt", handler: EditArks.handlePrompt }, { route: "/api/content/ark", handler: EditArks.handleArk }, { route: "/api/content/documents", handler: EditDocuments.handleDocuments }, { route: "/api/content/document", handler: AgoraServer.handleDocument }, { route: "/api/content/memories", handler: EditMemory.handleMemories }, { route: "/api/content/memory", handler: EditMemory.handleMemory }, { route: "/api/content/models", handler: AgoraServer.handleModelList }, { route: "/api/content/model", handler: EditModels.handleModel }, { route: "/api/content/images", handler: EditImages.handleImages }, { route: "/api/content/image", handler: EditImages.handleImage }, { route: "/api/content/todos", handler: EditTodos.handleTodos }, { route: "/api/content/todo", handler: EditTodos.handleTodo }, { route: "/api/content/ideas", handler: EditIdeas.handleIdeas }, { route: "/api/content/idea", handler: EditIdeas.handleIdea }, { route: "/api/settings", handler: AgoraServer.handleSettings }, { route: "/api/context", handler: AgoraServer.handleContext }, { route: "/api/transcript", handler: AgoraServer.handleTranscript }, { route: "/api/pop", handler: AgoraServer.handlePop }, { route: "/api/send", handler: AgoraServer.handleSend }, { route: "/api/speech", handler: AgoraServer.handleSpeech }, { route: "/api/listen", handler: AgoraServer.handleListen }, { route: "/api/silence", handler: AgoraServer.handleSilence }, { route: "/api/hand", handler: AgoraServer.handleHand }, { route: "/api/abort", handler: AgoraServer.handleAbort }, { route: "/ui/images/", dir: SettingsUtil.getLocation("/ThinkTank/Agora/Images/Images/") }, { route: "/ui/content/", dir: "./web/content/" }, { route: "/ui/", dir: "./web/agora-ui/" });

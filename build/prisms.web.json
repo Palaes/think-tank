@@ -7,6 +7,6 @@
 		"outFile": "../web/prisms-ui/main.js"
 	},
 	"files": [
-		"../Source/PrismsWebUI/SDControl.ts"
+		"../source/Prisms/WebUI/SDControl.ts"
 	]
 }

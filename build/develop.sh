@@ -15,4 +15,6 @@ ls server/agora.js | entr -r node server/agora.js --port 8091 > /dev/null &
 ls server/prisms.js | entr -r node server/prisms.js --port 8092 > /dev/null &
 ls server/textforge.js | entr -r node server/textforge.js --port 8093 > /dev/null &
 
+keepawake --battery 20 --thermal critical &
+
 wait

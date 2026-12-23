@@ -7,6 +7,6 @@
 		"outFile": "../web/agora-ui/main.js"
 	},
 	"files": [
-		"../Source/AgoraWebUI/AgoraWebUI.ts"
+		"../source/Agora/WebUI/AgoraWebUI.ts"
 	]
 }

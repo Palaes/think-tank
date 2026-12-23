@@ -7,7 +7,6 @@
 		"outFile": "../web/content/main.js"
 	},
 	"files": [
-		"../Source/ContentWebUI/SettingsEditor.ts",
-		"../Source/AgoraWebUI/Interface.ts"
+		"../source/Content/SettingsEditor.ts"
 	]
 }

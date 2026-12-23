@@ -7,6 +7,6 @@
 		"outFile": "../web/textforge-ui/main.js"
 	},
 	"files": [
-		"../Source/TextForgeWebUI/TextForgeWebUI.ts"
+		"../source/TextForge/WebUI/TextForgeWebUI.ts"
 	]
 }

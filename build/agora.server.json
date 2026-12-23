@@ -7,6 +7,6 @@
 		"outFile": "../server/agora.js"
 	},
 	"files": [
-		"../Source/AgoraServer/AgoraServer.ts"
+		"../source/Agora/Server/AgoraServer.ts"
 	]
 }

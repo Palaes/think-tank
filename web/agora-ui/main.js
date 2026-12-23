@@ -2281,13 +2281,16 @@ var TextEditor;
     TextEditor.lineOffset = lineOffset;
 })(TextEditor || (TextEditor = {}));
 class ChatInput {
-    constructor(parent, messageInput, tryAgainButton, editLastButton, attachButton, sendButton) {
+    constructor(parent, messageInput, tryAgainButton, readAgainButton, editLastButton, attachButton, sendButton) {
         this.state = "idle";
         this.archived = false;
         this.documents = [];
         this.images = [];
         this.onTryAgain = async () => {
             await this.parent.onTryAgain();
+        };
+        this.onReadAgain = async () => {
+            await this.parent.onReadAgain();
         };
         this.onKeyDown = (event) => {
             if (TextEditor.isChord(event)) {
@@ -2361,15 +2364,18 @@ class ChatInput {
         this.parent = parent;
         this.messageInput = messageInput;
         this.tryAgainButton = tryAgainButton;
+        this.readAgainButton = readAgainButton;
         this.editLastButton = editLastButton;
         this.attachButton = attachButton;
         this.sendButton = sendButton;
         const disabler = this.parent.getDisabler();
         disabler.addInput(tryAgainButton);
+        disabler.addInput(readAgainButton);
         disabler.addInput(editLastButton);
         disabler.addInput(attachButton);
         disabler.addInput(sendButton, () => this.updateSend());
         this.tryAgainButton.addEventListener("click", this.onTryAgain);
+        this.readAgainButton.addEventListener("click", this.onReadAgain);
         this.editLastButton.addEventListener("click", this.onEditLast);
         this.attachButton.addEventListener("click", this.onAttach);
         this.sendButton.addEventListener("click", this.onSend);
@@ -2446,6 +2452,9 @@ class ChatInput {
         this.state = "idle";
         this.updateSend();
     }
+    setReading(reading) {
+        this.readAgainButton.textContent = reading ? "stop reading" : "read again";
+    }
     setArchived(archived) {
         this.archived = archived;
         if (archived) {
@@ -2494,6 +2503,9 @@ class SpeechPlayer {
         this.sources = [];
         this.leftover = new Uint8Array(0);
         this.nextTime = 0;
+        this.active = false;
+        this.ended = false;
+        this.onStateChange = null;
     }
     prepare() {
         if (this.context == null) {
@@ -2505,6 +2517,8 @@ class SpeechPlayer {
         this.stop();
         this.prepare();
         this.controller = new AbortController();
+        this.ended = false;
+        this.setActive(true);
         this.play(url, this.controller.signal);
     }
     stop() {
@@ -2518,23 +2532,46 @@ class SpeechPlayer {
         this.sources = [];
         this.leftover = new Uint8Array(0);
         this.nextTime = 0;
+        this.ended = false;
+        this.setActive(false);
+    }
+    isActive() {
+        return this.active;
+    }
+    setActive(active) {
+        if (this.active == active) {
+            return;
+        }
+        this.active = active;
+        if (this.onStateChange) {
+            this.onStateChange();
+        }
     }
     async play(url, signal) {
-        let response;
         try {
-            response = await fetch(url, { signal });
-        }
-        catch {
-            return;
-        }
-        if (response.ok == false || response.body == null) {
-            return;
-        }
-        for await (const chunk of StreamUtil.asIterable(response.body)) {
-            if (signal.aborted) {
+            const response = await fetch(url, { signal });
+            if (response.ok == false || response.body == null) {
                 return;
             }
-            this.append(chunk);
+            for await (const chunk of StreamUtil.asIterable(response.body)) {
+                if (signal.aborted) {
+                    return;
+                }
+                this.append(chunk);
+            }
+        }
+        catch {
+        }
+        finally {
+            if (this.controller && this.controller.signal === signal) {
+                this.ended = true;
+                this.checkDone();
+            }
+        }
+    }
+    checkDone() {
+        if (this.ended && this.sources.length == 0) {
+            this.setActive(false);
         }
     }
     append(chunk) {
@@ -2568,6 +2605,7 @@ class SpeechPlayer {
             if (index >= 0) {
                 this.sources.splice(index, 1);
             }
+            this.checkDone();
         });
     }
 }
@@ -2733,7 +2771,8 @@ class AgoraUI {
         this.bindAction("clearButton", this.clearChat, true);
         this.bindAction("deleteButton", this.deleteChat, true);
         this.contextView = new ContextView(document.getElementById("contentWrapper"), document.getElementById("chatContent"));
-        this.chatInput = new ChatInput(this, document.getElementById("messageInput"), document.getElementById("tryAgainButton"), document.getElementById("editLastButton"), document.getElementById("attachButton"), document.getElementById("sendButton"));
+        this.chatInput = new ChatInput(this, document.getElementById("messageInput"), document.getElementById("tryAgainButton"), document.getElementById("readAgainButton"), document.getElementById("editLastButton"), document.getElementById("attachButton"), document.getElementById("sendButton"));
+        this.speechPlayer.onStateChange = () => this.chatInput.setReading(this.speechPlayer.isActive());
         this.chatTitle = document.getElementById("chatTitle");
         this.menuButton = document.getElementById("menuButton");
         this.buildFontSelect();
@@ -2946,11 +2985,14 @@ class AgoraUI {
             this.speechPlayer.stop();
         }
     }
-    startSpeech(chatID) {
+    startSpeech(chatID, again = false) {
         if (this.combinedSettings.tts?.enabled == false) {
             return;
         }
-        const url = `${AgoraAPI.baseURL}/api/listen?chatID=${encodeURIComponent(chatID)}&time=${Date.now()}`;
+        let url = `${AgoraAPI.baseURL}/api/listen?chatID=${encodeURIComponent(chatID)}&time=${Date.now()}`;
+        if (again) {
+            url += "&again=1";
+        }
         this.speechPlayer.start(url);
     }
     async onEditLast() {
@@ -2988,6 +3030,14 @@ class AgoraUI {
                 this.disabler.enableGroup(chatID);
             }
         });
+    }
+    async onReadAgain() {
+        if (this.speechPlayer.isActive()) {
+            this.speechPlayer.stop();
+        }
+        else {
+            this.startSpeech(this.chatMeta.chatID, true);
+        }
     }
     async onCopyContent() {
         const contents = await AgoraAPI.transcript(this.chatMeta.chatID);

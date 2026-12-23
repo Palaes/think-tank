@@ -1,3 +1,5 @@
+/// <reference path="./Globals.ts" />
+
 namespace TextUtil {
 	// parses `name: text` lines and returns the rest
 	export function parseLineFields(input: string, output: any): string {

@@ -7,6 +7,6 @@
 		"outFile": "../server/prisms.js"
 	},
 	"files": [
-		"../Source/PrismsServer/PrismsServer.ts"
+		"../source/Prisms/Server/PrismsServer.ts"
 	]
 }

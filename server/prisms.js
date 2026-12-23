@@ -2653,6 +2653,578 @@ var StabilityAdapter;
         return aspectRatios[4];
     }
 })(StabilityAdapter || (StabilityAdapter = {}));
+var DIAdapter;
+(function (DIAdapter) {
+    const defaultAPIHost = "https://api.deepinfra.com/v1/openai";
+    const generationEndpoint = "/images/generations";
+    const thinkModeMap = {
+        "false": "none",
+        "true": "high",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "max": "max"
+    };
+    function createChatRequestBody(params, context) {
+        return {
+            messages: context.map(convertMessage),
+            model: params.model,
+            temperature: params.temp,
+            top_p: params.topP,
+            max_tokens: params.numPredict,
+            reasoning_effort: thinkModeMap[String(params.think)],
+            stream: true
+        };
+    }
+    DIAdapter.createChatRequestBody = createChatRequestBody;
+    function processChatResponseLine(params, line) {
+        if (line.startsWith("data:")) {
+            line = line.slice(5).trim();
+            if (line == "[DONE]") {
+                return { thinking: "", content: "" };
+            }
+            const data = JSON.parse(line);
+            if (data.error) {
+                throw new Error(`DeepInfra API error: ${data.error.message}`);
+            }
+            if (data.choices == null || data.choices.length == 0) {
+                return { thinking: "", content: "" };
+            }
+            const selection = data.choices[0];
+            const payload = selection.message ?? selection.delta;
+            if (payload) {
+                const extracted = extractContent(payload.content);
+                return {
+                    thinking: payload.reasoning_content ?? payload.reasoning ?? extracted.thinking,
+                    content: extracted.content
+                };
+            }
+        }
+        return { thinking: "", content: "" };
+    }
+    DIAdapter.processChatResponseLine = processChatResponseLine;
+    function createSpeechRequestBody(params, input, format) {
+        return {
+            model: params.model,
+            input,
+            voice: params.voice,
+            response_format: format
+        };
+    }
+    DIAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    function convertTo(params) {
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            prompt: params.positivePrompt,
+            model: params.model,
+            size: `${params.width ?? 1024}x${params.height ?? 1024}`,
+            n: params.batchCount ?? 1,
+            response_format: "b64_json"
+        };
+    }
+    DIAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const result = {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: data.prompt ?? "",
+            model: data.model,
+            batchCount: data.n
+        };
+        if (data.size) {
+            const parts = data.size.split("x");
+            const width = parseInt(parts[0]);
+            const height = parseInt(parts[1]);
+            if (width > 0 && height > 0) {
+                result.width = width;
+                result.height = height;
+            }
+        }
+        return result;
+    }
+    DIAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    DIAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("DeepInfra API key is missing");
+        }
+        const body = {
+            prompt: data.prompt ?? "",
+            size: data.size ?? "1024x1024",
+            n: data.n ?? 1,
+            response_format: data.response_format ?? "b64_json"
+        };
+        if (data.model) {
+            body.model = data.model;
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const response = await fetch(`${host}${generationEndpoint}`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${data.APIKey}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body),
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`DeepInfra API error ${response.status}:`, errorText);
+            throw new Error(`DeepInfra API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        const result = await response.json();
+        const images = [];
+        for (const item of result.data ?? []) {
+            if (item.b64_json) {
+                images.push(item.b64_json);
+            }
+        }
+        if (images.length == 0) {
+            throw new Error("DeepInfra returned no images");
+        }
+        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        return images;
+    }
+    DIAdapter.generate = generate;
+    function extractContent(value) {
+        let thinking = "";
+        let content = "";
+        if (typeof value == "string") {
+            content = value;
+        }
+        else if (Array.isArray(value)) {
+            for (const part of value) {
+                if (part.type == "text") {
+                    content += part.text ?? "";
+                }
+                else if (part.type == "thinking") {
+                    for (const chunk of part.thinking ?? []) {
+                        if (chunk.text) {
+                            thinking += chunk.text;
+                        }
+                    }
+                }
+            }
+        }
+        return { thinking, content };
+    }
+    function convertMessage(message) {
+        if (message.images == null || message.images.length == 0) {
+            return { role: message.role, content: message.content };
+        }
+        const parts = [];
+        if (message.content) {
+            parts.push({ type: "text", text: message.content });
+        }
+        for (const image of message.images) {
+            parts.push({ type: "image_url", image_url: { url: `data:${getMime(image)};base64,${image}` } });
+        }
+        return { role: message.role, content: parts };
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+})(DIAdapter || (DIAdapter = {}));
+var ReplicateAdapter;
+(function (ReplicateAdapter) {
+    const defaultAPIHost = "https://api.replicate.com";
+    const defaultUpscaleModel = "nightmareai/real-esrgan";
+    function convertTo(params) {
+        const input = {
+            prompt: params.positivePrompt,
+            width: params.width,
+            height: params.height,
+            seed: params.seed,
+            num_outputs: params.batchCount,
+            num_inference_steps: params.steps,
+            guidance_scale: params.cfg
+        };
+        if (params.negativePrompt) {
+            input.negative_prompt = params.negativePrompt;
+        }
+        return {
+            APIHost: params.APIHost,
+            APIKey: params.APIKey,
+            model: params.model,
+            input
+        };
+    }
+    ReplicateAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        const input = data.input ?? {};
+        return {
+            APIType: "",
+            APIHost: data.APIHost ?? "",
+            APIKey: data.APIKey ?? "",
+            APITool: "",
+            positivePrompt: input.prompt ?? "",
+            negativePrompt: input.negative_prompt ?? "",
+            width: input.width,
+            height: input.height,
+            seed: input.seed,
+            batchCount: input.num_outputs,
+            steps: input.num_inference_steps,
+            cfg: input.guidance_scale,
+            model: data.model
+        };
+    }
+    ReplicateAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    ReplicateAdapter.parse = parse;
+    async function generate(data, outputPath, signal) {
+        if (!data.APIKey) {
+            throw new Error("Replicate API key is missing");
+        }
+        const host = data.APIHost || defaultAPIHost;
+        const prediction = await createPrediction(host, data.APIKey, data.model, data.input, signal);
+        const output = await waitForPrediction(host, data.APIKey, prediction, signal);
+        const urls = getOutputUrls(output);
+        const images = [];
+        for (const url of urls) {
+            const buffer = await downloadImage(url, data.APIKey, signal);
+            images.push(buffer.toString("base64"));
+        }
+        if (images.length == 0) {
+            throw new Error("Replicate returned no images");
+        }
+        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        return images;
+    }
+    ReplicateAdapter.generate = generate;
+    async function listModels(params) {
+        return [defaultUpscaleModel, "jingyunliang/swinir"];
+    }
+    ReplicateAdapter.listModels = listModels;
+    async function upscale(params, inputPath, outputPath, onProgress) {
+        if (!params.APIKey) {
+            throw new Error("Replicate API key is missing");
+        }
+        const host = params.APIHost || defaultAPIHost;
+        const model = params.model || defaultUpscaleModel;
+        const image = NodeUtil.readFileSync(inputPath).toString("base64");
+        const input = { image: `data:${getMime(image)};base64,${image}` };
+        const prediction = await createPrediction(host, params.APIKey, model, input, null);
+        const output = await waitForPrediction(host, params.APIKey, prediction, null);
+        const urls = getOutputUrls(output);
+        if (urls.length == 0) {
+            throw new Error("Replicate returned no images");
+        }
+        const buffer = await downloadImage(urls[0], params.APIKey, null);
+        await NodeUtil.writeFilePromise(outputPath, buffer);
+        if (onProgress) {
+            onProgress(100);
+        }
+        return buffer.toString("base64");
+    }
+    ReplicateAdapter.upscale = upscale;
+    async function createPrediction(host, APIKey, model, input, signal) {
+        if (!model) {
+            throw new Error("Replicate model is missing");
+        }
+        const headers = {
+            Authorization: `Bearer ${APIKey}`,
+            "Content-Type": "application/json",
+            Prefer: "wait"
+        };
+        let url;
+        let body;
+        if (model.includes("/") && model.includes(":") == false) {
+            url = `${host}/v1/models/${model}/predictions`;
+            body = { input };
+        }
+        else {
+            url = `${host}/v1/predictions`;
+            body = { version: model, input };
+        }
+        const response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal
+        });
+        return await readPredictionResponse(response);
+    }
+    async function getPrediction(host, APIKey, predictionID, signal) {
+        const response = await fetch(`${host}/v1/predictions/${predictionID}`, {
+            headers: {
+                Authorization: `Bearer ${APIKey}`
+            },
+            signal
+        });
+        return await readPredictionResponse(response);
+    }
+    async function readPredictionResponse(response) {
+        if (response.ok == false) {
+            const errorText = await response.text();
+            console.error(`Replicate API error ${response.status}:`, errorText);
+            throw new Error(`Replicate API returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        return await response.json();
+    }
+    async function waitForPrediction(host, APIKey, prediction, signal) {
+        let current = prediction;
+        try {
+            while (current.status == "starting" || current.status == "processing") {
+                if (signal && signal.aborted) {
+                    throw new Error("Generation aborted");
+                }
+                await delay(1000);
+                current = await getPrediction(host, APIKey, current.id, signal);
+            }
+        }
+        catch (error) {
+            if (signal && signal.aborted) {
+                try {
+                    await cancelPrediction(host, APIKey, current.id);
+                }
+                catch {
+                }
+                throw new Error("Generation aborted");
+            }
+            throw error;
+        }
+        if (current.status == "failed") {
+            throw new Error(`Replicate prediction failed: ${current.error}`);
+        }
+        if (current.status == "canceled") {
+            throw new Error("Replicate prediction canceled");
+        }
+        if (current.status != "succeeded") {
+            throw new Error(`Replicate prediction ended with status ${current.status}`);
+        }
+        return current.output;
+    }
+    async function cancelPrediction(host, APIKey, predictionID) {
+        await fetch(`${host}/v1/predictions/${predictionID}/cancel`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${APIKey}`
+            }
+        });
+    }
+    async function downloadImage(url, APIKey, signal) {
+        const response = await fetch(url, {
+            headers: {
+                Authorization: `Bearer ${APIKey}`
+            },
+            signal
+        });
+        if (response.ok == false) {
+            const errorText = await response.text();
+            throw new Error(`Replicate image download returned ${response.status}: ${errorText.substring(0, 500)}`);
+        }
+        return Buffer.from(await response.arrayBuffer());
+    }
+    function getOutputUrls(output) {
+        if (typeof output == "string") {
+            return [output];
+        }
+        const result = [];
+        if (Array.isArray(output)) {
+            for (const item of output) {
+                if (typeof item == "string") {
+                    result.push(item);
+                }
+            }
+        }
+        else if (output && typeof output.url == "string") {
+            result.push(output.url);
+        }
+        return result;
+    }
+    function getMime(data) {
+        if (data.startsWith("iVBORw0KGgo")) {
+            return "image/png";
+        }
+        if (data.startsWith("/9j/")) {
+            return "image/jpeg";
+        }
+        if (data.startsWith("R0lGOD")) {
+            return "image/gif";
+        }
+        if (data.startsWith("UklGR")) {
+            return "image/webp";
+        }
+        return "image/png";
+    }
+    function delay(milliseconds) {
+        return new Promise(resolve => setTimeout(resolve, milliseconds));
+    }
+})(ReplicateAdapter || (ReplicateAdapter = {}));
+var SANAAdapter;
+(function (SANAAdapter) {
+    const defaultScript = "/Volumes/data/Code-Palaes/OTHER/SANA/SANA.py";
+    function convertTo(params) {
+        return {
+            APITool: params.APITool,
+            prompt: params.positivePrompt,
+            model: params.model || "base",
+            width: params.width,
+            height: params.height,
+            steps: params.steps,
+            guidanceScale: params.cfg,
+            seed: params.seed
+        };
+    }
+    SANAAdapter.convertTo = convertTo;
+    function convertFrom(data) {
+        return {
+            APIType: "",
+            APIHost: "",
+            APITool: data.APITool ?? "",
+            positivePrompt: data.prompt ?? "",
+            model: data.model,
+            width: data.width,
+            height: data.height,
+            steps: data.steps,
+            cfg: data.guidanceScale,
+            seed: data.seed,
+            batchCount: 1
+        };
+    }
+    SANAAdapter.convertFrom = convertFrom;
+    function parse(data) {
+        try {
+            return JSON.parse(data);
+        }
+        catch {
+            return null;
+        }
+    }
+    SANAAdapter.parse = parse;
+    async function generate(data, outputPath, signal, onProgress) {
+        if (!data.prompt) {
+            throw new Error("SANA prompt is missing");
+        }
+        if (signal && signal.aborted) {
+            throw new Error("Generation aborted");
+        }
+        const script = resolveScript(data.APITool);
+        const python = resolvePython(script);
+        const env = createEnv(script);
+        const args = [
+            script,
+            "--prompt", data.prompt,
+            "--model", data.model || "base",
+            "--width", String(data.width ?? 1024),
+            "--height", String(data.height ?? 1024),
+            "--steps", String(data.steps ?? 20),
+            "--guidance-scale", String(data.guidanceScale ?? 4.5),
+            "--seed", String(data.seed ?? 42),
+            "--output", outputPath
+        ];
+        if (process.platform == "darwin") {
+            args.push("--device", "mps");
+        }
+        if (onProgress) {
+            onProgress(0);
+        }
+        await spawn(python, args, script, env, signal);
+        if (NodeUtil.fs.existsSync(outputPath) == false) {
+            throw new Error(`SANA output file not found: ${outputPath}`);
+        }
+        if (onProgress) {
+            onProgress(100);
+        }
+        const buffer = NodeUtil.readFileSync(outputPath);
+        return [buffer.toString("base64")];
+    }
+    SANAAdapter.generate = generate;
+    function resolveScript(tool) {
+        if (tool && tool.endsWith(".py") && NodeUtil.fs.existsSync(tool)) {
+            return tool;
+        }
+        return defaultScript;
+    }
+    function resolvePython(script) {
+        const candidate = NodeUtil.getPath(NodeUtil.path.dirname(script), ".venv", "bin", "python");
+        if (NodeUtil.fs.existsSync(candidate)) {
+            return candidate;
+        }
+        return "python3";
+    }
+    function createEnv(script) {
+        const basePath = NodeUtil.path.dirname(script);
+        for (const name of ["hf", ".hf"]) {
+            const hfPath = NodeUtil.getPath(basePath, name);
+            if (NodeUtil.fs.existsSync(hfPath)) {
+                return { ...process.env, HF_HOME: hfPath };
+            }
+        }
+        return process.env;
+    }
+    function spawn(command, args, script, env, signal) {
+        const child = NodeUtil.process.spawn(command, args, { cwd: NodeUtil.path.dirname(script), env });
+        return new Promise((resolve, reject) => {
+            let stdout = "";
+            let stderr = "";
+            const abortCallback = () => child.kill();
+            if (signal) {
+                signal.addEventListener("abort", abortCallback);
+            }
+            child.stdout.on("data", data => {
+                const text = data.toString();
+                stdout += text;
+                process.stdout.write(text);
+            });
+            child.stderr.on("data", data => {
+                const text = data.toString();
+                stderr += text;
+                process.stderr.write(text);
+            });
+            child.on("close", code => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                if (signal && signal.aborted) {
+                    reject(new Error("Generation aborted"));
+                }
+                else if (code) {
+                    reject(new Error(`SANA failed with code ${code}: ${stderr}`));
+                }
+                else {
+                    resolve(stdout);
+                }
+            });
+            child.on("error", error => {
+                if (signal) {
+                    signal.removeEventListener("abort", abortCallback);
+                }
+                reject(error);
+            });
+        });
+    }
+})(SANAAdapter || (SANAAdapter = {}));
 var ImageGenService;
 (function (ImageGenService) {
     const adapters = {
@@ -2662,7 +3234,11 @@ var ImageGenService;
         "dthttp": DTHTTPAdapter,
         "http": DTHTTPAdapter,
         "stability": StabilityAdapter,
-        "stableimage": StabilityAdapter
+        "stableimage": StabilityAdapter,
+        "di": DIAdapter,
+        "deepinfra": DIAdapter,
+        "replicate": ReplicateAdapter,
+        "sana": SANAAdapter
     };
     ImageGenService.defaults = {
         APIType: "default",
@@ -2850,11 +3426,13 @@ var ImageSRService;
     const adapters = {
         "default": RESRGANAdapter,
         "resrgan": RESRGANAdapter,
-        "local": RESRGANAdapter
+        "local": RESRGANAdapter,
+        "replicate": ReplicateAdapter
     };
     ImageSRService.defaults = {
         APIType: "default",
         APIHost: null,
+        APIKey: null,
         APITool: "realesrgan-ncnn-vulkan",
         modelsPath: null,
         model: null
@@ -4631,6 +5209,10 @@ async function generateSpecialImage(project, ID, taskData, signal, onProgress) {
 }
 async function generateImage(project, ID, taskData, signal, onProgress) {
     const startTime = Date.now();
+    if (taskData.sourceImage && NodeUtil.fs.existsSync(getSourceFilePath(taskData.sourceImage)) == false) {
+        console.warn(`source image not found, dropping: ${taskData.sourceImage}`);
+        delete taskData.sourceImage;
+    }
     const settings = getGenerationSettings();
     const outputPath = getImageFilePath(project, ID);
     const params = {

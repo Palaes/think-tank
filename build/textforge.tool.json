@@ -7,6 +7,6 @@
 		"outFile": "../tool/textforge.js"
 	},
 	"files": [
-		"../Source/TextForgeTool/Main.ts"
+		"../source/TextForge/Tool/Main.ts"
 	]
 }

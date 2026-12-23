@@ -624,6 +624,7 @@ body.chatApp textarea {
 #tryAgainButton,
 #editLastButton,
 #attachButton,
+#readAgainButton,
 #sendButton {
 	box-shadow: var(--outset-shadow);
 }
@@ -631,6 +632,7 @@ body.chatApp textarea {
 #tryAgainButton:active,
 #editLastButton:active,
 #attachButton:active,
+#readAgainButton:active,
 #sendButton:active {
 	box-shadow: var(--outset-active);
 }
@@ -638,6 +640,7 @@ body.chatApp textarea {
 #tryAgainButton:focus,
 #editLastButton:focus,
 #attachButton:focus,
+#readAgainButton:focus,
 #sendButton:focus {
 	box-shadow:
 		var(--outset-shadow),

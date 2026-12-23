@@ -1,3 +1,6 @@
+const ENCODING = "utf-8";
+const CTTEXT = { "Content-Type": "text/plain" };
+const CTJSON = { "Content-Type": "application/json" };
 var FontUtil;
 (function (FontUtil) {
     const chatKey = "chatFont";
@@ -411,6 +414,420 @@ var TextEditor;
     }
     TextEditor.lineOffset = lineOffset;
 })(TextEditor || (TextEditor = {}));
+var StreamUtil;
+(function (StreamUtil) {
+    async function* asIterable(stream) {
+        if (stream[Symbol.asyncIterator]) {
+            yield* stream;
+        }
+        else {
+            const reader = stream.getReader();
+            try {
+                while (true) {
+                    const result = await reader.read();
+                    if (result.done) {
+                        break;
+                    }
+                    yield result.value;
+                }
+            }
+            finally {
+                reader.releaseLock();
+            }
+        }
+    }
+    StreamUtil.asIterable = asIterable;
+    async function* byChunk(stream) {
+        const decoder = new TextDecoder(ENCODING);
+        for await (const chunk of stream) {
+            const text = decoder.decode(chunk, { stream: true });
+            if (text) {
+                yield text;
+            }
+        }
+        const text = decoder.decode();
+        if (text) {
+            yield text;
+        }
+    }
+    StreamUtil.byChunk = byChunk;
+    async function* byLine(stream) {
+        const decoder = new TextDecoder(ENCODING);
+        let remainder = "";
+        for await (const chunk of stream) {
+            const text = decoder.decode(chunk, { stream: true });
+            const lines = text.split("\n");
+            if (lines.length > 1) {
+                yield remainder + lines.shift();
+                remainder = lines.pop();
+                yield* lines;
+            }
+            else {
+                remainder += text;
+            }
+        }
+        yield remainder + decoder.decode();
+    }
+    StreamUtil.byLine = byLine;
+    async function* trimChunks(stream) {
+        for await (let chunk of stream) {
+            chunk = chunk.trim();
+            if (chunk) {
+                yield chunk;
+            }
+        }
+    }
+    StreamUtil.trimChunks = trimChunks;
+    async function decode(stream) {
+        const decoder = new TextDecoder(ENCODING);
+        let result = "";
+        for await (const chunk of stream) {
+            result += decoder.decode(chunk, { stream: true });
+        }
+        result += decoder.decode();
+        return result;
+    }
+    StreamUtil.decode = decode;
+    async function process(stream, handler) {
+        let result = "";
+        try {
+            for await (const chunk of stream) {
+                try {
+                    if (handler.onChunk) {
+                        result += handler.onChunk(chunk);
+                    }
+                }
+                catch (error) {
+                    if (handler.onError) {
+                        result += handler.onError(error);
+                    }
+                }
+            }
+        }
+        catch (error) {
+            if (handler.onError) {
+                result += handler.onError(error);
+            }
+        }
+        return result;
+    }
+    StreamUtil.process = process;
+})(StreamUtil || (StreamUtil = {}));
+;
+function checkAbort(handler) {
+    if (handler.controller) {
+        if (handler.checkAbort) {
+            if (handler.checkAbort()) {
+                handler.controller.abort();
+            }
+        }
+    }
+}
+async function fetchText(url, method, headers, body) {
+    const request = { method };
+    if (headers) {
+        request.headers = headers;
+    }
+    if (typeof body == "string") {
+        request.body = body;
+    }
+    else if (body) {
+        request.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, request);
+    if (response.body) {
+        return StreamUtil.decode(StreamUtil.asIterable(response.body));
+    }
+    return "";
+}
+async function fetchData(url, method, headers, body) {
+    return JSON.parse(await fetchText(url, method, headers, body));
+}
+async function fetchByChunk(url, method, headers, body, handler) {
+    const request = { method };
+    if (handler.controller) {
+        request.signal = handler.controller.signal;
+    }
+    if (headers) {
+        request.headers = headers;
+    }
+    if (typeof body == "string") {
+        request.body = body;
+    }
+    else if (body) {
+        request.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, request);
+    if (response.body) {
+        const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
+        return StreamUtil.process(iterable, handler);
+    }
+    return "";
+}
+async function fetchByLine(url, method, headers, body, handler) {
+    const request = { method };
+    if (handler.controller) {
+        request.signal = handler.controller.signal;
+    }
+    if (headers) {
+        request.headers = headers;
+    }
+    if (typeof body == "string") {
+        request.body = body;
+    }
+    else if (body) {
+        request.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, request);
+    if (response.body) {
+        const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
+        return StreamUtil.process(iterable, handler);
+    }
+    return "";
+}
+class AgoraAPI {
+    static async arks() {
+        return fetchData(`${this.baseURL}/api/arks`, "GET", null, null);
+    }
+    static async models() {
+        return fetchData(`${this.baseURL}/api/models`, "GET", null, null);
+    }
+    static async chats() {
+        return fetchData(`${this.baseURL}/api/chats`, "GET", null, null);
+    }
+    static async create() {
+        return fetchData(`${this.baseURL}/api/create`, "GET", null, null);
+    }
+    static async copy(chatID, title) {
+        return fetchData(`${this.baseURL}/api/copy`, "POST", CTJSON, { chatID, title });
+    }
+    static async settings(chatID, arkName, combined, setting) {
+        return fetchData(`${this.baseURL}/api/settings`, "POST", CTJSON, { chatID, arkName, combine: combined, setting });
+    }
+    static async readContext(chatID) {
+        return fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID });
+    }
+    static async transcript(chatID) {
+        return fetchText(`${this.baseURL}/api/transcript`, "POST", CTJSON, { chatID });
+    }
+    static async editContext(chatID, index, messages) {
+        return fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID, index, messages });
+    }
+    static async popMessage(chatID, role, shallow) {
+        return fetchData(`${this.baseURL}/api/pop`, "POST", CTJSON, { chatID, role, shallow });
+    }
+    static async clear(chatID, remember, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/clear`, "POST", CTJSON, { chatID, remember }, { onChunk });
+    }
+    static async delete(chatID, remember, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/delete`, "POST", CTJSON, { chatID, remember }, { onChunk });
+    }
+    static async archive(chatID, remember, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/archive`, "POST", CTJSON, { chatID, remember }, { onChunk });
+    }
+    static async send(chatID, content, images, documents, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/send`, "POST", CTJSON, { chatID, content, images, documents }, { onChunk });
+    }
+    static async hand(chatID) {
+        return fetchData(`${this.baseURL}/api/hand`, "POST", CTJSON, { chatID });
+    }
+    static async abort(chatID) {
+        return fetchData(`${this.baseURL}/api/abort`, "POST", CTJSON, { chatID });
+    }
+    static async silence(chatID) {
+        return fetchData(`${this.baseURL}/api/silence`, "POST", CTJSON, { chatID });
+    }
+    static async rawSettings(chatID, arkName) {
+        return fetchData(`${this.baseURL}/api/content/raw`, "POST", CTJSON, { chatID, arkName });
+    }
+    static async setContext(chatID, index, entry) {
+        return fetchData(`${this.baseURL}/api/content/context`, "POST", CTJSON, { chatID, index, entry });
+    }
+    static async prompts() {
+        return fetchData(`${this.baseURL}/api/content/prompts`, "GET", null, null);
+    }
+    static async readPrompt(arkName, name) {
+        return fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name });
+    }
+    static async writePrompt(arkName, name, content) {
+        return fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name, content });
+    }
+    static async documents() {
+        return fetchData(`${this.baseURL}/api/content/documents`, "GET", null, null);
+    }
+    static async createDocument() {
+        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { create: true });
+    }
+    static async renameDocument(oldName, newName) {
+        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { rename: true, oldName, newName });
+    }
+    static async readDocumentEntry(name) {
+        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry" });
+    }
+    static async writeDocumentEntry(name, entry) {
+        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry", entry });
+    }
+    static async readDocumentFile(name, ext) {
+        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file" });
+    }
+    static async writeDocumentFile(name, ext, content) {
+        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file", content });
+    }
+    static async memories(arkName) {
+        return fetchData(`${this.baseURL}/api/content/memories`, "POST", CTJSON, { arkName });
+    }
+    static async readMemoryEntry(arkName, name) {
+        return fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry" });
+    }
+    static async writeMemoryEntry(arkName, name, entry) {
+        return fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry", entry });
+    }
+    static async readMemoryFile(arkName, name) {
+        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file" });
+    }
+    static async writeMemoryFile(arkName, name, content) {
+        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file", content });
+    }
+    static async createMemory(arkName) {
+        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, create: true });
+    }
+    static async removeMemory(arkName, name) {
+        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, remove: true });
+    }
+    static async modelList() {
+        return fetchData(`${this.baseURL}/api/content/models`, "GET", null, null);
+    }
+    static async readModel(name) {
+        return fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name });
+    }
+    static async writeModel(name, model) {
+        return fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name, model });
+    }
+    static async createModel(name) {
+        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { create: true, name });
+    }
+    static async renameModel(oldName, newName) {
+        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { rename: true, oldName, newName });
+    }
+    static async removeModel(name) {
+        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { remove: true, name });
+    }
+    static async imageList() {
+        return fetchData(`${this.baseURL}/api/content/images`, "GET", null, null);
+    }
+    static async readImageEntry(name) {
+        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name });
+    }
+    static async writeImageEntry(name, entry) {
+        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name, entry });
+    }
+    static async todoList() {
+        return fetchData(`${this.baseURL}/api/content/todos`, "GET", null, null);
+    }
+    static async readTodo(name) {
+        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name });
+    }
+    static async writeTodo(name, content) {
+        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name, content });
+    }
+    static async createArk(name) {
+        return fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { create: true, name });
+    }
+    static async removeArk(name) {
+        return fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { delete: true, name });
+    }
+    static async uploadDocument(ext, data) {
+        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { upload: true, ext, data });
+    }
+    static async removeDocument(name) {
+        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { remove: true, name });
+    }
+    static async summarizeDocument(name, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/content/document`, "POST", CTJSON, { summarize: true, name }, { onChunk });
+    }
+    static async uploadImage(ext, data) {
+        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { upload: true, ext, data });
+    }
+    static async renameImage(oldName, newName) {
+        return fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { rename: true, oldName, newName });
+    }
+    static async removeImage(name) {
+        return fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { remove: true, name });
+    }
+    static async summarizeImage(name, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/content/image`, "POST", CTJSON, { summarize: true, name }, { onChunk });
+    }
+    static async createTodo(name) {
+        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { create: true, name });
+    }
+    static async renameTodo(oldName, newName) {
+        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { rename: true, oldName, newName });
+    }
+    static async removeTodo(name) {
+        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { remove: true, name });
+    }
+    static async ideas() {
+        return fetchData(`${this.baseURL}/api/content/ideas`, "GET", null, null);
+    }
+    static async createIdea(name, description) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { create: true, name, description });
+    }
+    static async renameIdea(oldName, newName) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, oldName, newName });
+    }
+    static async renameIdeaEntry(name, key, title) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, name, key, title });
+    }
+    static async removeIdea(name) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, name });
+    }
+    static async readIdeaSettings() {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings" });
+    }
+    static async writeIdeaSettings(setting) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings", setting });
+    }
+    static async readIdeaSummary(name) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary" });
+    }
+    static async writeIdeaSummary(name, content) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary", content });
+    }
+    static async readIdeaDescription(name) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description" });
+    }
+    static async writeIdeaDescription(name, content) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description", content });
+    }
+    static async readIdeaCatalogue(name) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue" });
+    }
+    static async writeIdeaCatalogue(name, catalogue) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue", content: catalogue });
+    }
+    static async readIdeaEntry(name, key) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry" });
+    }
+    static async writeIdeaEntry(name, key, content) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry", content });
+    }
+    static async readIdeaInbox(name) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox" });
+    }
+    static async writeIdeaInbox(name, content) {
+        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox", content });
+    }
+    static async removeIdeaInbox(name) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, inbox: true, name });
+    }
+    static async summarizeIdea(name, key, onChunk) {
+        return fetchByChunk(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { summarize: true, name, key }, { onChunk });
+    }
+    static async uploadIdeaInbox(data, sort, ext) {
+        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { upload: true, data, sort, ext });
+    }
+}
+AgoraAPI.baseURL = `http://${location.hostname}:${location.port}`;
 class EditorImage {
     constructor(src) {
         this.src = src;
@@ -917,420 +1334,3 @@ class SettingsEditor {
         }
     }
 }
-const ENCODING = "utf-8";
-const CTTEXT = { "Content-Type": "text/plain" };
-const CTJSON = { "Content-Type": "application/json" };
-var StreamUtil;
-(function (StreamUtil) {
-    async function* asIterable(stream) {
-        if (stream[Symbol.asyncIterator]) {
-            yield* stream;
-        }
-        else {
-            const reader = stream.getReader();
-            try {
-                while (true) {
-                    const result = await reader.read();
-                    if (result.done) {
-                        break;
-                    }
-                    yield result.value;
-                }
-            }
-            finally {
-                reader.releaseLock();
-            }
-        }
-    }
-    StreamUtil.asIterable = asIterable;
-    async function* byChunk(stream) {
-        const decoder = new TextDecoder(ENCODING);
-        for await (const chunk of stream) {
-            const text = decoder.decode(chunk, { stream: true });
-            if (text) {
-                yield text;
-            }
-        }
-        const text = decoder.decode();
-        if (text) {
-            yield text;
-        }
-    }
-    StreamUtil.byChunk = byChunk;
-    async function* byLine(stream) {
-        const decoder = new TextDecoder(ENCODING);
-        let remainder = "";
-        for await (const chunk of stream) {
-            const text = decoder.decode(chunk, { stream: true });
-            const lines = text.split("\n");
-            if (lines.length > 1) {
-                yield remainder + lines.shift();
-                remainder = lines.pop();
-                yield* lines;
-            }
-            else {
-                remainder += text;
-            }
-        }
-        yield remainder + decoder.decode();
-    }
-    StreamUtil.byLine = byLine;
-    async function* trimChunks(stream) {
-        for await (let chunk of stream) {
-            chunk = chunk.trim();
-            if (chunk) {
-                yield chunk;
-            }
-        }
-    }
-    StreamUtil.trimChunks = trimChunks;
-    async function decode(stream) {
-        const decoder = new TextDecoder(ENCODING);
-        let result = "";
-        for await (const chunk of stream) {
-            result += decoder.decode(chunk, { stream: true });
-        }
-        result += decoder.decode();
-        return result;
-    }
-    StreamUtil.decode = decode;
-    async function process(stream, handler) {
-        let result = "";
-        try {
-            for await (const chunk of stream) {
-                try {
-                    if (handler.onChunk) {
-                        result += handler.onChunk(chunk);
-                    }
-                }
-                catch (error) {
-                    if (handler.onError) {
-                        result += handler.onError(error);
-                    }
-                }
-            }
-        }
-        catch (error) {
-            if (handler.onError) {
-                result += handler.onError(error);
-            }
-        }
-        return result;
-    }
-    StreamUtil.process = process;
-})(StreamUtil || (StreamUtil = {}));
-;
-function checkAbort(handler) {
-    if (handler.controller) {
-        if (handler.checkAbort) {
-            if (handler.checkAbort()) {
-                handler.controller.abort();
-            }
-        }
-    }
-}
-async function fetchText(url, method, headers, body) {
-    const request = { method };
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        return StreamUtil.decode(StreamUtil.asIterable(response.body));
-    }
-    return "";
-}
-async function fetchData(url, method, headers, body) {
-    return JSON.parse(await fetchText(url, method, headers, body));
-}
-async function fetchByChunk(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
-async function fetchByLine(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
-class AgoraAPI {
-    static async arks() {
-        return fetchData(`${this.baseURL}/api/arks`, "GET", null, null);
-    }
-    static async models() {
-        return fetchData(`${this.baseURL}/api/models`, "GET", null, null);
-    }
-    static async chats() {
-        return fetchData(`${this.baseURL}/api/chats`, "GET", null, null);
-    }
-    static async create() {
-        return fetchData(`${this.baseURL}/api/create`, "GET", null, null);
-    }
-    static async copy(chatID, title) {
-        return fetchData(`${this.baseURL}/api/copy`, "POST", CTJSON, { chatID, title });
-    }
-    static async settings(chatID, arkName, combined, setting) {
-        return fetchData(`${this.baseURL}/api/settings`, "POST", CTJSON, { chatID, arkName, combine: combined, setting });
-    }
-    static async readContext(chatID) {
-        return fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID });
-    }
-    static async transcript(chatID) {
-        return fetchText(`${this.baseURL}/api/transcript`, "POST", CTJSON, { chatID });
-    }
-    static async editContext(chatID, index, messages) {
-        return fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID, index, messages });
-    }
-    static async popMessage(chatID, role, shallow) {
-        return fetchData(`${this.baseURL}/api/pop`, "POST", CTJSON, { chatID, role, shallow });
-    }
-    static async clear(chatID, remember, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/clear`, "POST", CTJSON, { chatID, remember }, { onChunk });
-    }
-    static async delete(chatID, remember, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/delete`, "POST", CTJSON, { chatID, remember }, { onChunk });
-    }
-    static async archive(chatID, remember, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/archive`, "POST", CTJSON, { chatID, remember }, { onChunk });
-    }
-    static async send(chatID, content, images, documents, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/send`, "POST", CTJSON, { chatID, content, images, documents }, { onChunk });
-    }
-    static async hand(chatID) {
-        return fetchData(`${this.baseURL}/api/hand`, "POST", CTJSON, { chatID });
-    }
-    static async abort(chatID) {
-        return fetchData(`${this.baseURL}/api/abort`, "POST", CTJSON, { chatID });
-    }
-    static async silence(chatID) {
-        return fetchData(`${this.baseURL}/api/silence`, "POST", CTJSON, { chatID });
-    }
-    static async rawSettings(chatID, arkName) {
-        return fetchData(`${this.baseURL}/api/content/raw`, "POST", CTJSON, { chatID, arkName });
-    }
-    static async setContext(chatID, index, entry) {
-        return fetchData(`${this.baseURL}/api/content/context`, "POST", CTJSON, { chatID, index, entry });
-    }
-    static async prompts() {
-        return fetchData(`${this.baseURL}/api/content/prompts`, "GET", null, null);
-    }
-    static async readPrompt(arkName, name) {
-        return fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name });
-    }
-    static async writePrompt(arkName, name, content) {
-        return fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name, content });
-    }
-    static async documents() {
-        return fetchData(`${this.baseURL}/api/content/documents`, "GET", null, null);
-    }
-    static async createDocument() {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { create: true });
-    }
-    static async renameDocument(oldName, newName) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { rename: true, oldName, newName });
-    }
-    static async readDocumentEntry(name) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry" });
-    }
-    static async writeDocumentEntry(name, entry) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry", entry });
-    }
-    static async readDocumentFile(name, ext) {
-        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file" });
-    }
-    static async writeDocumentFile(name, ext, content) {
-        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file", content });
-    }
-    static async memories(arkName) {
-        return fetchData(`${this.baseURL}/api/content/memories`, "POST", CTJSON, { arkName });
-    }
-    static async readMemoryEntry(arkName, name) {
-        return fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry" });
-    }
-    static async writeMemoryEntry(arkName, name, entry) {
-        return fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry", entry });
-    }
-    static async readMemoryFile(arkName, name) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file" });
-    }
-    static async writeMemoryFile(arkName, name, content) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file", content });
-    }
-    static async createMemory(arkName) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, create: true });
-    }
-    static async removeMemory(arkName, name) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, remove: true });
-    }
-    static async modelList() {
-        return fetchData(`${this.baseURL}/api/content/models`, "GET", null, null);
-    }
-    static async readModel(name) {
-        return fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name });
-    }
-    static async writeModel(name, model) {
-        return fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name, model });
-    }
-    static async createModel(name) {
-        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { create: true, name });
-    }
-    static async renameModel(oldName, newName) {
-        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { rename: true, oldName, newName });
-    }
-    static async removeModel(name) {
-        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { remove: true, name });
-    }
-    static async imageList() {
-        return fetchData(`${this.baseURL}/api/content/images`, "GET", null, null);
-    }
-    static async readImageEntry(name) {
-        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name });
-    }
-    static async writeImageEntry(name, entry) {
-        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name, entry });
-    }
-    static async todoList() {
-        return fetchData(`${this.baseURL}/api/content/todos`, "GET", null, null);
-    }
-    static async readTodo(name) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name });
-    }
-    static async writeTodo(name, content) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name, content });
-    }
-    static async createArk(name) {
-        return fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { create: true, name });
-    }
-    static async removeArk(name) {
-        return fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { delete: true, name });
-    }
-    static async uploadDocument(ext, data) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { upload: true, ext, data });
-    }
-    static async removeDocument(name) {
-        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { remove: true, name });
-    }
-    static async summarizeDocument(name, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/content/document`, "POST", CTJSON, { summarize: true, name }, { onChunk });
-    }
-    static async uploadImage(ext, data) {
-        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { upload: true, ext, data });
-    }
-    static async renameImage(oldName, newName) {
-        return fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { rename: true, oldName, newName });
-    }
-    static async removeImage(name) {
-        return fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { remove: true, name });
-    }
-    static async summarizeImage(name, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/content/image`, "POST", CTJSON, { summarize: true, name }, { onChunk });
-    }
-    static async createTodo(name) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { create: true, name });
-    }
-    static async renameTodo(oldName, newName) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { rename: true, oldName, newName });
-    }
-    static async removeTodo(name) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { remove: true, name });
-    }
-    static async ideas() {
-        return fetchData(`${this.baseURL}/api/content/ideas`, "GET", null, null);
-    }
-    static async createIdea(name, description) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { create: true, name, description });
-    }
-    static async renameIdea(oldName, newName) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, oldName, newName });
-    }
-    static async renameIdeaEntry(name, key, title) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, name, key, title });
-    }
-    static async removeIdea(name) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, name });
-    }
-    static async readIdeaSettings() {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings" });
-    }
-    static async writeIdeaSettings(setting) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings", setting });
-    }
-    static async readIdeaSummary(name) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary" });
-    }
-    static async writeIdeaSummary(name, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary", content });
-    }
-    static async readIdeaDescription(name) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description" });
-    }
-    static async writeIdeaDescription(name, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description", content });
-    }
-    static async readIdeaCatalogue(name) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue" });
-    }
-    static async writeIdeaCatalogue(name, catalogue) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue", content: catalogue });
-    }
-    static async readIdeaEntry(name, key) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry" });
-    }
-    static async writeIdeaEntry(name, key, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry", content });
-    }
-    static async readIdeaInbox(name) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox" });
-    }
-    static async writeIdeaInbox(name, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox", content });
-    }
-    static async removeIdeaInbox(name) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, inbox: true, name });
-    }
-    static async summarizeIdea(name, key, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { summarize: true, name, key }, { onChunk });
-    }
-    static async uploadIdeaInbox(data, sort, ext) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { upload: true, data, sort, ext });
-    }
-}
-AgoraAPI.baseURL = `http://${location.hostname}:${location.port}`;
