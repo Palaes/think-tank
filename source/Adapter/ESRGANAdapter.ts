@@ -1,7 +1,7 @@
 /// <reference path="../Common/NodeUtil.ts" />
 /// <reference path="./ImageSRAdapter.ts" />
 
-namespace RESRGANAdapter {
+namespace ESRGANAdapter {
 	export async function listModels(params: ImageSRParams): Promise<string[]> {
 		const result: string[] = [];
 		try {

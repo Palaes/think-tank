@@ -1670,9 +1670,8 @@ var ChatService;
         "default": OllamaAdapter,
         "ollama": OllamaAdapter,
         "mistral": MistralAdapter,
-        "openai": OpenAIAdapter,
-        "di": DIAdapter,
-        "deepinfra": DIAdapter
+        "deepinfra": DIAdapter,
+        "openai": OpenAIAdapter
     };
     async function generate(params, context, handler) {
         const adapter = adapters[params.APIType] ?? adapters["default"];

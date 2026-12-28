@@ -1,14 +1,14 @@
 /// <reference path="../Common/FetchUtil.ts" />
 /// <reference path="./DecisionAdapter.ts" />
 /// <reference path="./OllamaAdapter.ts" />
-/// <reference path="./ChatDecisionAdapter.ts" />
+/// <reference path="./ChatDecision.ts" />
 
 namespace DecisionService {
 	const adapters: Dict<DecisionAdapter> = {
 		"ollama": OllamaAdapter
 	};
 
-	const fallback: DecisionAdapter = ChatDecisionAdapter;
+	const fallback: DecisionAdapter = ChatDecision;
 
 	export async function decide(params: DecisionParams, request: DecisionRequest): Promise<Dict<string>> {
 		if (params.decision) {

@@ -4,7 +4,6 @@
 /// <reference path="OllamaAdapter.ts" />
 /// <reference path="MistralAdapter.ts" />
 /// <reference path="DIAdapter.ts" />
-/// <reference path="KokoroAdapter.ts" />
 /// <reference path="SpeechText.ts" />
 
 namespace TTSService {
@@ -12,9 +11,7 @@ namespace TTSService {
 		"default": OllamaAdapter,
 		"ollama": OllamaAdapter,
 		"mistral": MistralAdapter,
-		"di": DIAdapter,
-		"deepinfra": DIAdapter,
-		"kokoro": KokoroAdapter
+		"deepinfra": DIAdapter
 	};
 
 	export const defaultSettings: TTSSettings = {

@@ -3081,164 +3081,17 @@ var ReplicateAdapter;
         return new Promise(resolve => setTimeout(resolve, milliseconds));
     }
 })(ReplicateAdapter || (ReplicateAdapter = {}));
-var SANAAdapter;
-(function (SANAAdapter) {
-    const defaultScript = "/Volumes/data/Code-Palaes/OTHER/SANA/SANA.py";
-    function convertTo(params) {
-        return {
-            APITool: params.APITool,
-            prompt: params.positivePrompt,
-            model: params.model || "base",
-            width: params.width,
-            height: params.height,
-            steps: params.steps,
-            guidanceScale: params.cfg,
-            seed: params.seed
-        };
-    }
-    SANAAdapter.convertTo = convertTo;
-    function convertFrom(data) {
-        return {
-            APIType: "",
-            APIHost: "",
-            APITool: data.APITool ?? "",
-            positivePrompt: data.prompt ?? "",
-            model: data.model,
-            width: data.width,
-            height: data.height,
-            steps: data.steps,
-            cfg: data.guidanceScale,
-            seed: data.seed,
-            batchCount: 1
-        };
-    }
-    SANAAdapter.convertFrom = convertFrom;
-    function parse(data) {
-        try {
-            return JSON.parse(data);
-        }
-        catch {
-            return null;
-        }
-    }
-    SANAAdapter.parse = parse;
-    async function generate(data, outputPath, signal, onProgress) {
-        if (!data.prompt) {
-            throw new Error("SANA prompt is missing");
-        }
-        if (signal && signal.aborted) {
-            throw new Error("Generation aborted");
-        }
-        const script = resolveScript(data.APITool);
-        const python = resolvePython(script);
-        const env = createEnv(script);
-        const args = [
-            script,
-            "--prompt", data.prompt,
-            "--model", data.model || "base",
-            "--width", String(data.width ?? 1024),
-            "--height", String(data.height ?? 1024),
-            "--steps", String(data.steps ?? 20),
-            "--guidance-scale", String(data.guidanceScale ?? 4.5),
-            "--seed", String(data.seed ?? 42),
-            "--output", outputPath
-        ];
-        if (process.platform == "darwin") {
-            args.push("--device", "mps");
-        }
-        if (onProgress) {
-            onProgress(0);
-        }
-        await spawn(python, args, script, env, signal);
-        if (NodeUtil.fs.existsSync(outputPath) == false) {
-            throw new Error(`SANA output file not found: ${outputPath}`);
-        }
-        if (onProgress) {
-            onProgress(100);
-        }
-        const buffer = NodeUtil.readFileSync(outputPath);
-        return [buffer.toString("base64")];
-    }
-    SANAAdapter.generate = generate;
-    function resolveScript(tool) {
-        if (tool && tool.endsWith(".py") && NodeUtil.fs.existsSync(tool)) {
-            return tool;
-        }
-        return defaultScript;
-    }
-    function resolvePython(script) {
-        const candidate = NodeUtil.getPath(NodeUtil.path.dirname(script), ".venv", "bin", "python");
-        if (NodeUtil.fs.existsSync(candidate)) {
-            return candidate;
-        }
-        return "python3";
-    }
-    function createEnv(script) {
-        const basePath = NodeUtil.path.dirname(script);
-        for (const name of ["hf", ".hf"]) {
-            const hfPath = NodeUtil.getPath(basePath, name);
-            if (NodeUtil.fs.existsSync(hfPath)) {
-                return { ...process.env, HF_HOME: hfPath };
-            }
-        }
-        return process.env;
-    }
-    function spawn(command, args, script, env, signal) {
-        const child = NodeUtil.process.spawn(command, args, { cwd: NodeUtil.path.dirname(script), env });
-        return new Promise((resolve, reject) => {
-            let stdout = "";
-            let stderr = "";
-            const abortCallback = () => child.kill();
-            if (signal) {
-                signal.addEventListener("abort", abortCallback);
-            }
-            child.stdout.on("data", data => {
-                const text = data.toString();
-                stdout += text;
-                process.stdout.write(text);
-            });
-            child.stderr.on("data", data => {
-                const text = data.toString();
-                stderr += text;
-                process.stderr.write(text);
-            });
-            child.on("close", code => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                if (signal && signal.aborted) {
-                    reject(new Error("Generation aborted"));
-                }
-                else if (code) {
-                    reject(new Error(`SANA failed with code ${code}: ${stderr}`));
-                }
-                else {
-                    resolve(stdout);
-                }
-            });
-            child.on("error", error => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                reject(error);
-            });
-        });
-    }
-})(SANAAdapter || (SANAAdapter = {}));
 var ImageGenService;
 (function (ImageGenService) {
     const adapters = {
         "default": DTCLIAdapter,
-        "dtcli": DTCLIAdapter,
         "cli": DTCLIAdapter,
-        "dthttp": DTHTTPAdapter,
         "http": DTHTTPAdapter,
+        "dtcli": DTCLIAdapter,
+        "dthttp": DTHTTPAdapter,
         "stability": StabilityAdapter,
-        "stableimage": StabilityAdapter,
-        "di": DIAdapter,
-        "deepinfra": DIAdapter,
         "replicate": ReplicateAdapter,
-        "sana": SANAAdapter
+        "deepinfra": DIAdapter
     };
     ImageGenService.defaults = {
         APIType: "default",
@@ -3313,8 +3166,8 @@ var ImageGenService;
     }
     ImageGenService.parse = parse;
 })(ImageGenService || (ImageGenService = {}));
-var RESRGANAdapter;
-(function (RESRGANAdapter) {
+var ESRGANAdapter;
+(function (ESRGANAdapter) {
     async function listModels(params) {
         const result = [];
         try {
@@ -3329,7 +3182,7 @@ var RESRGANAdapter;
         result.sort();
         return result;
     }
-    RESRGANAdapter.listModels = listModels;
+    ESRGANAdapter.listModels = listModels;
     async function upscale(params, inputPath, outputPath, onProgress) {
         await spawn(params.APITool, [
             "-i", inputPath,
@@ -3340,7 +3193,7 @@ var RESRGANAdapter;
         const buffer = NodeUtil.readFileSync(outputPath);
         return buffer.toString("base64");
     }
-    RESRGANAdapter.upscale = upscale;
+    ESRGANAdapter.upscale = upscale;
     function spawn(tool, args, onProgress) {
         const child = NodeUtil.process.spawn(tool, args);
         return new Promise((resolve, reject) => {
@@ -3420,13 +3273,13 @@ var RESRGANAdapter;
         }
         return false;
     }
-})(RESRGANAdapter || (RESRGANAdapter = {}));
+})(ESRGANAdapter || (ESRGANAdapter = {}));
 var ImageSRService;
 (function (ImageSRService) {
     const adapters = {
-        "default": RESRGANAdapter,
-        "resrgan": RESRGANAdapter,
-        "local": RESRGANAdapter,
+        "default": ESRGANAdapter,
+        "resrgan": ESRGANAdapter,
+        "local": ESRGANAdapter,
         "replicate": ReplicateAdapter
     };
     ImageSRService.defaults = {

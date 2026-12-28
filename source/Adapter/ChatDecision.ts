@@ -4,7 +4,7 @@
 /// <reference path="./DecisionFields.ts" />
 /// <reference path="./ChatService.ts" />
 
-namespace ChatDecisionAdapter {
+namespace ChatDecision {
 	const defaultPrompt = "Answer each field on its own line as name: value.";
 
 	export async function decide(params: DecisionParams, request: DecisionRequest): Promise<Dict<string>> {

@@ -4,21 +4,17 @@
 /// <reference path="./StabilityAdapter.ts" />
 /// <reference path="./DIAdapter.ts" />
 /// <reference path="./ReplicateAdapter.ts" />
-/// <reference path="./SANAAdapter.ts" />
 
 namespace ImageGenService {
 	const adapters = {
 		"default": DTCLIAdapter,
-		"dtcli": DTCLIAdapter,
 		"cli": DTCLIAdapter,
-		"dthttp": DTHTTPAdapter,
 		"http": DTHTTPAdapter,
+		"dtcli": DTCLIAdapter,
+		"dthttp": DTHTTPAdapter,
 		"stability": StabilityAdapter,
-		"stableimage": StabilityAdapter,
-		"di": DIAdapter,
-		"deepinfra": DIAdapter,
 		"replicate": ReplicateAdapter,
-		"sana": SANAAdapter
+		"deepinfra": DIAdapter
 	};
 
 	export const defaults: ImageGenParams = {

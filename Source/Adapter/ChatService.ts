@@ -13,9 +13,8 @@ namespace ChatService {
 		"default": OllamaAdapter,
 		"ollama": OllamaAdapter,
 		"mistral": MistralAdapter,
-		"openai": OpenAIAdapter,
-		"di": DIAdapter,
-		"deepinfra": DIAdapter
+		"deepinfra": DIAdapter,
+		"openai": OpenAIAdapter
 	};
 
 	export async function generate(params: ChatParams, context: ChatMessage[], handler: FetchHandler): Promise<string> {

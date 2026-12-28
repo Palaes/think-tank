@@ -1,12 +1,12 @@
 /// <reference path="./ImageSRAdapter.ts" />
-/// <reference path="./RESRGANAdapter.ts" />
+/// <reference path="./ESRGANAdapter.ts" />
 /// <reference path="./ReplicateAdapter.ts" />
 
 namespace ImageSRService {
 	const adapters = {
-		"default": RESRGANAdapter,
-		"resrgan": RESRGANAdapter,
-		"local": RESRGANAdapter,
+		"default": ESRGANAdapter,
+		"resrgan": ESRGANAdapter,
+		"local": ESRGANAdapter,
 		"replicate": ReplicateAdapter
 	};
 

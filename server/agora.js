@@ -1365,175 +1365,6 @@ var DIAdapter;
         return "image/png";
     }
 })(DIAdapter || (DIAdapter = {}));
-var KokoroAdapter;
-(function (KokoroAdapter) {
-    const defaultScript = "/Volumes/data/Code-Palaes/OTHER/Kokoro/Kokoro.py";
-    const defaultVoice = "af_heart";
-    const defaultLang = "a";
-    async function synthesize(params, input, format, sink, signal) {
-        if (signal && signal.aborted) {
-            throw new Error("Speech aborted");
-        }
-        const script = resolveScript(params.APIHost);
-        const python = resolvePython(script);
-        const env = createEnv(script);
-        const directory = NodeUtil.getPath(NodeUtil.os.tmpdir(), `kokoro-${Date.now()}-${Math.floor(Math.random() * 1000000)}`);
-        NodeUtil.makeDirSync(directory, { recursive: true });
-        try {
-            const voice = params.voice || defaultVoice;
-            const lang = resolveLang(params.model);
-            const args = [script, "-", "--voice", voice, "--lang", lang, "--out", directory];
-            await spawn(python, args, input, script, env, signal);
-            const paths = readChunkPaths(directory);
-            if (paths.length == 0) {
-                throw new Error("Kokoro returned no audio");
-            }
-            const buffers = paths.map(path => NodeUtil.readFileSync(path));
-            if (format == "wav") {
-                sink(combineWav(buffers));
-            }
-            else {
-                for (const buffer of buffers) {
-                    const data = findWavData(buffer);
-                    if (data) {
-                        sink(buffer.subarray(data.offset, data.offset + data.size));
-                    }
-                }
-            }
-        }
-        finally {
-            try {
-                NodeUtil.removeSync(directory, { recursive: true, force: true });
-            }
-            catch {
-            }
-        }
-    }
-    KokoroAdapter.synthesize = synthesize;
-    function resolveScript(tool) {
-        if (tool && NodeUtil.fs.existsSync(tool)) {
-            return tool;
-        }
-        return defaultScript;
-    }
-    function resolvePython(script) {
-        const candidate = NodeUtil.getPath(NodeUtil.path.dirname(script), ".venv", "bin", "python");
-        if (NodeUtil.fs.existsSync(candidate)) {
-            return candidate;
-        }
-        return "python3";
-    }
-    function createEnv(script) {
-        const basePath = NodeUtil.path.dirname(script);
-        for (const name of [".hf", "hf"]) {
-            const hfPath = NodeUtil.getPath(basePath, name);
-            if (NodeUtil.fs.existsSync(hfPath)) {
-                return { ...process.env, HF_HOME: hfPath };
-            }
-        }
-        return process.env;
-    }
-    function resolveLang(model) {
-        if (model && /^[a-z]$/.test(model)) {
-            return model;
-        }
-        return defaultLang;
-    }
-    function spawn(command, args, input, script, env, signal) {
-        const child = NodeUtil.process.spawn(command, args, { cwd: NodeUtil.path.dirname(script), env });
-        return new Promise((resolve, reject) => {
-            let stdout = "";
-            let stderr = "";
-            const abortCallback = () => child.kill();
-            if (signal) {
-                signal.addEventListener("abort", abortCallback);
-            }
-            child.stdout.on("data", data => {
-                const text = data.toString();
-                stdout += text;
-                process.stdout.write(text);
-            });
-            child.stderr.on("data", data => {
-                const text = data.toString();
-                stderr += text;
-                process.stderr.write(text);
-            });
-            child.on("close", code => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                if (signal && signal.aborted) {
-                    reject(new Error("Speech aborted"));
-                }
-                else if (code) {
-                    reject(new Error(`Kokoro failed with code ${code}: ${stderr}`));
-                }
-                else {
-                    resolve(stdout);
-                }
-            });
-            child.on("error", error => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                reject(error);
-            });
-            child.stdin.on("error", () => {
-            });
-            child.stdin.end(input);
-        });
-    }
-    function readChunkPaths(directory) {
-        const names = NodeUtil.readDirSync(directory);
-        const result = [];
-        for (const name of names) {
-            if (/^chunk_\d+\.wav$/.test(name)) {
-                result.push(name);
-            }
-        }
-        result.sort();
-        return result.map(name => NodeUtil.getPath(directory, name));
-    }
-    function findWavData(buffer) {
-        if (buffer.length < 12 || buffer.toString("ascii", 0, 4) != "RIFF") {
-            return null;
-        }
-        let offset = 12;
-        while (offset + 8 <= buffer.length) {
-            const id = buffer.toString("ascii", offset, offset + 4);
-            const size = buffer.readUInt32LE(offset + 4);
-            if (id == "data") {
-                return { offset: offset + 8, size: Math.min(size, buffer.length - offset - 8) };
-            }
-            offset += 8 + size + size % 2;
-        }
-        return null;
-    }
-    function combineWav(buffers) {
-        if (buffers.length == 1) {
-            return buffers[0];
-        }
-        const first = buffers[0];
-        const info = findWavData(first);
-        if (info == null) {
-            return first;
-        }
-        const chunks = [];
-        let total = 0;
-        for (const buffer of buffers) {
-            const data = findWavData(buffer);
-            if (data) {
-                const chunk = buffer.subarray(data.offset, data.offset + data.size);
-                chunks.push(chunk);
-                total += chunk.length;
-            }
-        }
-        const header = Buffer.from(first.subarray(0, info.offset));
-        header.writeUInt32LE(header.length - 8 + total, 4);
-        header.writeUInt32LE(total, info.offset - 4);
-        return Buffer.concat([header, ...chunks]);
-    }
-})(KokoroAdapter || (KokoroAdapter = {}));
 var SpeechText;
 (function (SpeechText) {
     const speakable = /[^\p{Script=Latin}\p{M}0-9\s.,!?;:'"()\[\]\/%&*+\-=…–—$€£@]/gu;
@@ -1610,9 +1441,7 @@ var TTSService;
         "default": OllamaAdapter,
         "ollama": OllamaAdapter,
         "mistral": MistralAdapter,
-        "di": DIAdapter,
-        "deepinfra": DIAdapter,
-        "kokoro": KokoroAdapter
+        "deepinfra": DIAdapter
     };
     TTSService.defaultSettings = {
         enabled: true,
@@ -2934,9 +2763,8 @@ var ChatService;
         "default": OllamaAdapter,
         "ollama": OllamaAdapter,
         "mistral": MistralAdapter,
-        "openai": OpenAIAdapter,
-        "di": DIAdapter,
-        "deepinfra": DIAdapter
+        "deepinfra": DIAdapter,
+        "openai": OpenAIAdapter
     };
     async function generate(params, context, handler) {
         const adapter = adapters[params.APIType] ?? adapters["default"];
@@ -4009,164 +3837,17 @@ var ReplicateAdapter;
         return new Promise(resolve => setTimeout(resolve, milliseconds));
     }
 })(ReplicateAdapter || (ReplicateAdapter = {}));
-var SANAAdapter;
-(function (SANAAdapter) {
-    const defaultScript = "/Volumes/data/Code-Palaes/OTHER/SANA/SANA.py";
-    function convertTo(params) {
-        return {
-            APITool: params.APITool,
-            prompt: params.positivePrompt,
-            model: params.model || "base",
-            width: params.width,
-            height: params.height,
-            steps: params.steps,
-            guidanceScale: params.cfg,
-            seed: params.seed
-        };
-    }
-    SANAAdapter.convertTo = convertTo;
-    function convertFrom(data) {
-        return {
-            APIType: "",
-            APIHost: "",
-            APITool: data.APITool ?? "",
-            positivePrompt: data.prompt ?? "",
-            model: data.model,
-            width: data.width,
-            height: data.height,
-            steps: data.steps,
-            cfg: data.guidanceScale,
-            seed: data.seed,
-            batchCount: 1
-        };
-    }
-    SANAAdapter.convertFrom = convertFrom;
-    function parse(data) {
-        try {
-            return JSON.parse(data);
-        }
-        catch {
-            return null;
-        }
-    }
-    SANAAdapter.parse = parse;
-    async function generate(data, outputPath, signal, onProgress) {
-        if (!data.prompt) {
-            throw new Error("SANA prompt is missing");
-        }
-        if (signal && signal.aborted) {
-            throw new Error("Generation aborted");
-        }
-        const script = resolveScript(data.APITool);
-        const python = resolvePython(script);
-        const env = createEnv(script);
-        const args = [
-            script,
-            "--prompt", data.prompt,
-            "--model", data.model || "base",
-            "--width", String(data.width ?? 1024),
-            "--height", String(data.height ?? 1024),
-            "--steps", String(data.steps ?? 20),
-            "--guidance-scale", String(data.guidanceScale ?? 4.5),
-            "--seed", String(data.seed ?? 42),
-            "--output", outputPath
-        ];
-        if (process.platform == "darwin") {
-            args.push("--device", "mps");
-        }
-        if (onProgress) {
-            onProgress(0);
-        }
-        await spawn(python, args, script, env, signal);
-        if (NodeUtil.fs.existsSync(outputPath) == false) {
-            throw new Error(`SANA output file not found: ${outputPath}`);
-        }
-        if (onProgress) {
-            onProgress(100);
-        }
-        const buffer = NodeUtil.readFileSync(outputPath);
-        return [buffer.toString("base64")];
-    }
-    SANAAdapter.generate = generate;
-    function resolveScript(tool) {
-        if (tool && tool.endsWith(".py") && NodeUtil.fs.existsSync(tool)) {
-            return tool;
-        }
-        return defaultScript;
-    }
-    function resolvePython(script) {
-        const candidate = NodeUtil.getPath(NodeUtil.path.dirname(script), ".venv", "bin", "python");
-        if (NodeUtil.fs.existsSync(candidate)) {
-            return candidate;
-        }
-        return "python3";
-    }
-    function createEnv(script) {
-        const basePath = NodeUtil.path.dirname(script);
-        for (const name of ["hf", ".hf"]) {
-            const hfPath = NodeUtil.getPath(basePath, name);
-            if (NodeUtil.fs.existsSync(hfPath)) {
-                return { ...process.env, HF_HOME: hfPath };
-            }
-        }
-        return process.env;
-    }
-    function spawn(command, args, script, env, signal) {
-        const child = NodeUtil.process.spawn(command, args, { cwd: NodeUtil.path.dirname(script), env });
-        return new Promise((resolve, reject) => {
-            let stdout = "";
-            let stderr = "";
-            const abortCallback = () => child.kill();
-            if (signal) {
-                signal.addEventListener("abort", abortCallback);
-            }
-            child.stdout.on("data", data => {
-                const text = data.toString();
-                stdout += text;
-                process.stdout.write(text);
-            });
-            child.stderr.on("data", data => {
-                const text = data.toString();
-                stderr += text;
-                process.stderr.write(text);
-            });
-            child.on("close", code => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                if (signal && signal.aborted) {
-                    reject(new Error("Generation aborted"));
-                }
-                else if (code) {
-                    reject(new Error(`SANA failed with code ${code}: ${stderr}`));
-                }
-                else {
-                    resolve(stdout);
-                }
-            });
-            child.on("error", error => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                reject(error);
-            });
-        });
-    }
-})(SANAAdapter || (SANAAdapter = {}));
 var ImageGenService;
 (function (ImageGenService) {
     const adapters = {
         "default": DTCLIAdapter,
-        "dtcli": DTCLIAdapter,
         "cli": DTCLIAdapter,
-        "dthttp": DTHTTPAdapter,
         "http": DTHTTPAdapter,
+        "dtcli": DTCLIAdapter,
+        "dthttp": DTHTTPAdapter,
         "stability": StabilityAdapter,
-        "stableimage": StabilityAdapter,
-        "di": DIAdapter,
-        "deepinfra": DIAdapter,
         "replicate": ReplicateAdapter,
-        "sana": SANAAdapter
+        "deepinfra": DIAdapter
     };
     ImageGenService.defaults = {
         APIType: "default",
