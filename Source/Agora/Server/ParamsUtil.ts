@@ -1,6 +1,7 @@
 /// <reference path="../../Common/SettingsUtil.ts" />
 
 /// <reference path="../../Adapter/TTSAdapter.ts" />
+/// <reference path="SpeechUtil.ts" />
 
 /// <reference path="AgoraStreamer.ts" />
 /// <reference path="ChatUtil.ts" />

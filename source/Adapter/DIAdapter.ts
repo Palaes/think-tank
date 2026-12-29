@@ -64,13 +64,19 @@ namespace DIAdapter {
 		return { thinking: "", content: "" };
 	}
 
-	export function createSpeechRequestBody(params: TTSSettings, input: string, format: string): any {
+	export function createSpeechRequestBody(params: TTSParams, input: string, format: string): any {
 		return {
 			model: params.model,
 			input,
 			voice: params.voice,
 			response_format: format
 		};
+	}
+
+	export const processSpeechResponse = TTSUtil.processSpeechResponse;
+
+	export function synthesize(params: TTSParams, input: string, format: string, sink: ByteCallback, signal?: AbortSignal): Promise<void> {
+		return TTSUtil.synthesize(DIAdapter, params, input, format, sink, signal);
 	}
 
 	export function convertTo(params: ImageGenParams): DIImageGenParams {
@@ -80,7 +86,7 @@ namespace DIAdapter {
 			prompt: params.positivePrompt,
 			model: params.model,
 			size: `${params.width ?? 1024}x${params.height ?? 1024}`,
-			n: params.batchCount ?? 1,
+			n: 1,
 			response_format: "b64_json"
 		};
 	}
@@ -90,10 +96,8 @@ namespace DIAdapter {
 			APIType: "",
 			APIHost: data.APIHost ?? "",
 			APIKey: data.APIKey ?? "",
-			APITool: "",
 			positivePrompt: data.prompt ?? "",
-			model: data.model,
-			batchCount: data.n
+			model: data.model
 		};
 		if (data.size) {
 			const parts = data.size.split("x");
@@ -115,7 +119,7 @@ namespace DIAdapter {
 		}
 	}
 
-	export async function generate(data: DIImageGenParams, outputPath: string, signal: AbortSignal): Promise<string[]> {
+	export async function generate(data: DIImageGenParams, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		if (!data.APIKey) {
 			throw new Error("DeepInfra API key is missing");
 		}
@@ -154,7 +158,7 @@ namespace DIAdapter {
 			throw new Error("DeepInfra returned no images");
 		}
 		await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
-		return images;
+		return images[0];
 	}
 
 	function extractContent(value: any): { thinking: string, content: string } {

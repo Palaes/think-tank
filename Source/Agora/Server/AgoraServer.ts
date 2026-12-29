@@ -146,7 +146,7 @@ namespace AgoraServer {
 
 	export async function handleSpeech(requestData: any, response: any): Promise<void> {
 		if (requestData.text) {
-			await TTSService.synthesize(TTSService.defaultSettings, requestData.text, response);
+			await TTSService.synthesize(SpeechUtil.defaultSettings, requestData.text, response);
 		} else {
 			response.writeHead(400, CTTEXT);
 			response.end("text missing");
@@ -158,7 +158,7 @@ namespace AgoraServer {
 		const url = new URL("http://" + request.headers.host + request.url);
 		const chatID = url.searchParams.get("chatID");
 		if (chatID) {
-			SpeechUtil.open(chatID, TTSService.defaultSettings, response);
+			SpeechUtil.open(chatID, SpeechUtil.defaultSettings, response);
 			const settings = await ParamsUtil.getCombinedSettings(chatID);
 			SpeechUtil.configure(chatID, settings.tts);
 			if (url.searchParams.get("again")) {

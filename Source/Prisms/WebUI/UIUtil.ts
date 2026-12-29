@@ -61,9 +61,13 @@ namespace UIUtil {
 		);
 	}
 
-	export function runningText(seconds: number, percentage: number, taskData: GenParam): string {
+	export function runningText(seconds: number, percentage: string, taskData: GenParam): string {
+		let header = `${seconds.toFixed(0)} seconds`;
+		if (percentage) {
+			header += ` – ${percentage}`;
+		}
 		return combineSingleLine(
-			`${seconds.toFixed(0)} seconds – ${percentage.toFixed(0)} %\n${taskData.seed}`,
+			`${header}\n${taskData.seed}`,
 			firstLine(taskData.positivePrompt),
 			firstLine(taskData.negativePrompt),
 			"\n"

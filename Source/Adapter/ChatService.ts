@@ -1,6 +1,5 @@
 /// <reference path="../Common/NodeUtil.ts" />
 /// <reference path="../Common/FetchUtil.ts" />
-/// <reference path="../Common/TextUtil.ts" />
 
 /// <reference path="ChatAdapter.ts" />
 /// <reference path="OllamaAdapter.ts" />
@@ -17,7 +16,7 @@ namespace ChatService {
 		onError?: (error: Error) => string;
 	}
 
-	const adapters = {
+	const adapters: Dict<ChatAdapter> = {
 		"default": OllamaAdapter,
 		"ollama": OllamaAdapter,
 		"mistral": MistralAdapter,

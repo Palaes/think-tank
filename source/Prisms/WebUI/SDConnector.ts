@@ -8,14 +8,14 @@ type JobStatus = "pending" | "ongoing" | "done" | "error";
 
 interface TaskProgress {
 	seconds: number;
-	percentage: number;
+	percentage: string;
 }
 
 interface TaskState {
 	ID: number;
 	status: JobStatus;
 	seconds: number;
-	percentage: number;
+	percentage: string;
 	imageName?: string;
 	genTime?: number;
 }

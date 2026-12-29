@@ -174,9 +174,8 @@ function writeTextSync(path: string, content: string): void {
 async function listUpscalers(): Promise<string[]> {
 	return ImageSRService.listModels({
 		APIType: "resrgan",
-		APIHost: "",
-		APITool: ESRGAN_TOOL,
-		modelsPath: ESRGAN_MODELS
+		APIHost: ESRGAN_TOOL,
+		modelsFolder: ESRGAN_MODELS
 	});
 }
 
@@ -681,7 +680,7 @@ let queueRunning = false;
 const activeAborts = new Map<string, () => void>();
 
 // The latest percentage an in-flight job reported, keyed by project and ID.
-const activeProgress = new Map<string, number>();
+const activeProgress = new Map<string, string>();
 
 function jobKey(project: string, ID: number): string {
 	return `${project}/${ID}`;
@@ -721,22 +720,21 @@ function resolveAPIType(mode: string): string {
 	return mode;
 }
 
-function getAPIHost(mode: string, targetBaseURL: string): string {
+function getAPIHost(mode: string, targetBaseURL: string, tool: string): string {
 	if (mode == 'HTTP') {
 		return targetBaseURL;
 	}
-	return null;
+	return tool;
 }
 
-async function upscaleImage(taskData: TaskData, outputPath: string, onProgress?: ProgressHandler): Promise<string> {
+async function upscaleImage(taskData: TaskData, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 	const params: ImageSRParams = {
 		APIType: "resrgan",
-		APIHost: "",
-		APITool: ESRGAN_TOOL,
-		modelsPath: ESRGAN_MODELS,
+		APIHost: ESRGAN_TOOL,
+		modelsFolder: ESRGAN_MODELS,
 		model: taskData.upscaleModel
 	};
-	const result = await ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath, onProgress);
+	const result = await ImageSRService.upscale(params, getSourceFilePath(taskData.sourceImage), outputPath, onProgress, signal);
 	const scale = Math.floor(Number(taskData.upscaleScale));
 	if (scale >= 1) {
 		const source = await readPixelImage(getSourceFilePath(taskData.sourceImage));
@@ -828,7 +826,7 @@ async function finalizeImage(project: string, ID: number, outputPath: string, im
 	return { ID, imageName: formatImageName(ID), taskData: resultTaskData, genTime };
 }
 
-async function generateSpecialImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>> {
+async function generateSpecialImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: StringCallback): Promise<Partial<ServerGenData>> {
 	const startTime = Date.now();
 	const outputPath = getImageFilePath(project, ID);
 	let imageBase64: string = null;
@@ -837,12 +835,12 @@ async function generateSpecialImage(project: string, ID: number, taskData: TaskD
 		NodeUtil.fs.cpSync(getSourceFilePath(taskData.sourceImage), outputPath);
 	} else {
 		console.log('Upscaling...');
-		imageBase64 = await upscaleImage(taskData, outputPath, onProgress);
+		imageBase64 = await upscaleImage(taskData, outputPath, onProgress, signal);
 	}
 	return await finalizeImage(project, ID, outputPath, imageBase64, taskData, startTime);
 }
 
-async function generateImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
+async function generateImage(project: string, ID: number, taskData: TaskData, signal?: AbortSignal, onProgress?: StringCallback): Promise<Partial<ServerGenData>[]> {
 	const startTime = Date.now();
 	// The source image may have been deleted while the job waited in the queue
 	if (taskData.sourceImage && NodeUtil.fs.existsSync(getSourceFilePath(taskData.sourceImage)) == false) {
@@ -854,24 +852,22 @@ async function generateImage(project: string, ID: number, taskData: TaskData, si
 	const params: ImageGenParams = {
 		...DTHTTPAdapter.convertFrom(taskData),
 		APIType: resolveAPIType(settings.mode),
-		APIHost: getAPIHost(settings.mode, targetBaseURL),
+		APIHost: getAPIHost(settings.mode, targetBaseURL, settings.tool),
 		APIKey: settings.APIKey,
-		APITool: settings.tool,
 		modelsFolder: settings.modelsFolder,
 		inputMode: taskData.sourceImage ? 'path' : 'raw',
-		inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null,
-		batchCount: 1
+		inputImage: taskData.sourceImage ? getSourceFilePath(taskData.sourceImage) : null
 	};
 	console.log(`Generating via ${params.APIType}...`);
-	const images = await ImageGenService.generate(params, outputPath, signal, onProgress) ?? [];
-	if (images.length == 0 || signal?.aborted) {
+	const image = await ImageGenService.generate(params, outputPath, onProgress, signal) ?? null;
+	if (image == null || signal?.aborted) {
 		return [];
 	}
-	await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
-	return [ await finalizeImage(project, ID, outputPath, images[0], taskData, startTime) ];
+	await NodeUtil.writeFile(outputPath, Buffer.from(image, "base64"));
+	return [ await finalizeImage(project, ID, outputPath, image, taskData, startTime) ];
 }
 
-async function generateImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<Partial<ServerGenData>[]> {
+async function generateImages(project: string, IDs: number[], taskData: TaskData, signal?: AbortSignal, onProgress?: StringCallback): Promise<Partial<ServerGenData>[]> {
 	if (taskData.type === 'correct' || taskData.type === 'upscale') {
 		const result: Partial<ServerGenData>[] = [];
 		for (const ID of IDs) {
@@ -890,15 +886,14 @@ async function executeJob(job: GenJob): Promise<void> {
 	for (const ID of IDs) {
 		const key = jobKey(job.project, ID);
 		activeAborts.set(key, () => controller.abort());
-		activeProgress.set(key, 0);
 	}
 	for (const ID of IDs) {
 		await updateGen(job.project, ID, { status: 'ongoing', startedDate: Date.now() });
 	}
 	try {
-		const patches = await generateImages(job.project, IDs, job.taskData, controller.signal, percentage => {
+		const patches = await generateImages(job.project, IDs, job.taskData, controller.signal, progress => {
 			for (const ID of IDs) {
-				activeProgress.set(jobKey(job.project, ID), percentage);
+				activeProgress.set(jobKey(job.project, ID), progress);
 			}
 		});
 		if (controller.signal.aborted) {
@@ -1075,10 +1070,7 @@ async function handleGetTaskStates(requestData: any, response: any): Promise<Tas
 			continue;
 		}
 		const seconds = entry.status == 'ongoing' && entry.startedDate ? Math.floor((Date.now() - entry.startedDate) / 1000) : 0;
-		let percentage = Math.round(activeProgress.get(jobKey(project, ID)) ?? 0);
-		if (entry.status == 'done') {
-			percentage = 100;
-		}
+		const percentage = activeProgress.get(jobKey(project, ID)) ?? "";
 		result.push({
 			ID,
 			status: entry.status,

@@ -42,17 +42,23 @@ namespace OllamaAdapter {
 		return { url };
 	}
 
-	export function processFetchResponseData(params: WebFetchParams, data: any): { content: string } {
+	export function processFetchResponseData(params: WebFetchParams, data: any): { title: string, links: string[], content: string } {
 		return data;
 	}
 
-	export function createSpeechRequestBody(params: TTSSettings, input: string, format: string): any {
+	export function createSpeechRequestBody(params: TTSParams, input: string, format: string): any {
 		return {
 			input,
 			model: params.model,
 			voice: params.voice,
 			response_format: format
 		};
+	}
+
+	export const processSpeechResponse = TTSUtil.processSpeechResponse;
+
+	export function synthesize(params: TTSParams, input: string, format: string, sink: ByteCallback, signal?: AbortSignal): Promise<void> {
+		return TTSUtil.synthesize(OllamaAdapter, params, input, format, sink, signal);
 	}
 
 	export function createDecisionRequestBody(params: DecisionParams, request: DecisionRequest): any {

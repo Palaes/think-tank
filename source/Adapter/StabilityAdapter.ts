@@ -8,7 +8,6 @@ interface StabilityImageGenParams {
 	negative_prompt?: string;
 	aspect_ratio?: string;
 	seed?: number;
-	style_preset?: string;
 	output_format?: string;
 }
 
@@ -42,7 +41,6 @@ namespace StabilityAdapter {
 			negative_prompt: params.negativePrompt,
 			aspect_ratio: getAspectRatio(params.width, params.height),
 			seed: params.seed,
-			style_preset: params.stylePreset,
 			output_format: "png"
 		};
 	}
@@ -52,11 +50,9 @@ namespace StabilityAdapter {
 			APIType: "",
 			APIHost: data.APIHost ?? "",
 			APIKey: data.APIKey ?? "",
-			APITool: "",
 			positivePrompt: data.prompt ?? "",
 			negativePrompt: data.negative_prompt ?? "",
-			seed: data.seed,
-			stylePreset: data.style_preset
+			seed: data.seed
 		};
 		if (data.aspect_ratio) {
 			const aspectRatio = findAspectRatio(data.aspect_ratio);
@@ -74,7 +70,7 @@ namespace StabilityAdapter {
 		}
 	}
 
-	export async function generate(data: StabilityImageGenParams, outputPath: string, signal: AbortSignal): Promise<string[]> {
+	export async function generate(data: StabilityImageGenParams, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		if (!data.APIKey) {
 			throw new Error("Stability API key is missing");
 		}
@@ -87,9 +83,6 @@ namespace StabilityAdapter {
 		}
 		if (data.seed != null) {
 			form.append("seed", String(data.seed));
-		}
-		if (data.style_preset) {
-			form.append("style_preset", data.style_preset);
 		}
 		const host = data.APIHost || defaultAPIHost;
 		const response = await fetch(`${host}${generationEndpoint}`, {
@@ -108,7 +101,7 @@ namespace StabilityAdapter {
 		}
 		const buffer = Buffer.from(await response.arrayBuffer());
 		await NodeUtil.writeFile(outputPath, buffer);
-		return [ buffer.toString("base64") ];
+		return buffer.toString("base64");
 	}
 
 	function getAspectRatio(width: number, height: number): string {

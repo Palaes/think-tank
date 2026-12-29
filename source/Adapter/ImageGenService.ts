@@ -1,3 +1,5 @@
+/// <reference path="../Common/Globals.ts" />
+
 /// <reference path="./ImageGenAdapter.ts" />
 /// <reference path="./DTHTTPAdapter.ts" />
 /// <reference path="./DTCLIAdapter.ts" />
@@ -6,7 +8,7 @@
 /// <reference path="./ReplicateAdapter.ts" />
 
 namespace ImageGenService {
-	const adapters = {
+	const adapters: Dict<ImageGenAdapter> = {
 		"default": DTCLIAdapter,
 		"cli": DTCLIAdapter,
 		"http": DTHTTPAdapter,
@@ -19,14 +21,13 @@ namespace ImageGenService {
 
 	export const defaults: ImageGenParams = {
 		APIType: "default",
-		APIHost: null,
-		APITool: "draw-things-cli",
+		APIHost: "draw-things-cli",
+		APIKey: null,
 		modelsFolder: null,
 		inputMode: "path",
 		inputImage: null,
 		positivePrompt: "",
 		negativePrompt: "",
-		batchCount: 1,
 		seed: 0,
 		seedMode: "Scale Alike",
 		refinerStart: 0.5,
@@ -37,7 +38,7 @@ namespace ImageGenService {
 		cfg: 5,
 		shift: 1,
 		sss: 0.3,
-		strength: 0.5,
+		strength: 1,
 		width: 768,
 		height: 512,
 		hiRes: false,
@@ -46,7 +47,7 @@ namespace ImageGenService {
 		hiResStrength: 0.5,
 		tiled: false,
 		tileSize: 768,
-		tileOverlap: 256,
+		tileOverlap: 128,
 		customSizeEmbed: false,
 		originalWidth: 768,
 		originalHeight: 512,
@@ -56,18 +57,27 @@ namespace ImageGenService {
 		negativeHeight: 512
 	};
 
+	// only before generating not reading back
 	export function normalize(params: ImageGenParams): ImageGenParams {
 		const result: ImageGenParams = { ...defaults, ...params };
+		result.loras = [];
+		if (params.loras) {
+			for (const lora of params.loras) {
+				if (lora.file) {
+					result.loras.push({ ...lora });
+				}
+			}
+		}
+		result.controls = [];
+		if (params.controls) {
+			for (const control of params.controls) {
+				if (control.file) {
+					result.controls.push({ ...control });
+				}
+			}
+		}
 		result.hiResWidth = params.hiResWidth ?? result.width;
 		result.hiResHeight = params.hiResHeight ?? result.height;
-		result.originalWidth = params.originalWidth ?? result.width;
-		result.originalHeight = params.originalHeight ?? result.height;
-		result.targetWidth = params.targetWidth ?? result.width;
-		result.targetHeight = params.targetHeight ?? result.height;
-		result.negativeWidth = params.negativeWidth ?? result.width;
-		result.negativeHeight = params.negativeHeight ?? result.height;
-		result.tileSize = params.tileSize ?? defaults.tileSize;
-		result.tileOverlap = params.tileOverlap ?? defaults.tileOverlap;
 		if (result.hiRes) {
 			const width = Math.min(result.width, result.hiResWidth);
 			const height = Math.min(result.height, result.hiResHeight);
@@ -76,13 +86,28 @@ namespace ImageGenService {
 			result.width = width;
 			result.height = height;
 		}
+		if (result.customSizeEmbed) {
+			result.originalWidth = params.originalWidth ?? result.width;
+			result.originalHeight = params.originalHeight ?? result.height;
+			result.targetWidth = params.targetWidth ?? result.width;
+			result.targetHeight = params.targetHeight ?? result.height;
+			result.negativeWidth = params.negativeWidth ?? result.width;
+			result.negativeHeight = params.negativeHeight ?? result.height;
+		} else {
+			result.originalWidth = result.width;
+			result.originalHeight = result.height;
+			result.targetWidth = result.width;
+			result.targetHeight = result.height;
+			result.negativeWidth = result.width;
+			result.negativeHeight = result.height;
+		}
 		return result;
 	}
 
-	export async function generate(params: ImageGenParams, outputPath: string, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<string[]> {
+	export async function generate(params: ImageGenParams, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		const adapter = adapters[params.APIType] ?? adapters["default"];
 		const converted = adapter.convertTo(normalize(params));
-		return adapter.generate(converted, outputPath, signal, onProgress);
+		return adapter.generate(converted, outputPath, onProgress, signal);
 	}
 
 	export function parse(APIType: string, data: string): ImageGenParams {

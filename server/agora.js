@@ -557,6 +557,43 @@ var ServerUtil;
     }
     ServerUtil.startServer = startServer;
 })(ServerUtil || (ServerUtil = {}));
+var TTSUtil;
+(function (TTSUtil) {
+    function createSpeechRequestBody(params, input, format) {
+        throw new Error(`${params.APIType} TTS adapter has no request builder`);
+    }
+    TTSUtil.createSpeechRequestBody = createSpeechRequestBody;
+    async function processSpeechResponse(params, format, response, sink) {
+        if (response.body) {
+            for await (const chunk of StreamUtil.asIterable(response.body)) {
+                sink(chunk);
+            }
+        }
+    }
+    TTSUtil.processSpeechResponse = processSpeechResponse;
+    async function synthesize(adapter, params, input, format, sink, signal) {
+        const response = await requestSpeech(adapter, params, input, format, signal);
+        if (response.ok == false) {
+            const error = new Error(await response.text());
+            error.status = response.status;
+            throw error;
+        }
+        await adapter.processSpeechResponse(params, format, response, sink);
+    }
+    TTSUtil.synthesize = synthesize;
+    function requestSpeech(adapter, params, input, format, signal) {
+        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
+        const request = {
+            method: "POST",
+            headers,
+            body: JSON.stringify(adapter.createSpeechRequestBody(params, input, format))
+        };
+        if (signal) {
+            request.signal = signal;
+        }
+        return fetch(params.APIHost, request);
+    }
+})(TTSUtil || (TTSUtil = {}));
 var FetchUtil;
 (function (FetchUtil) {
     ;
@@ -884,6 +921,11 @@ var OllamaAdapter;
         };
     }
     OllamaAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    OllamaAdapter.processSpeechResponse = TTSUtil.processSpeechResponse;
+    function synthesize(params, input, format, sink, signal) {
+        return TTSUtil.synthesize(OllamaAdapter, params, input, format, sink, signal);
+    }
+    OllamaAdapter.synthesize = synthesize;
     function createDecisionRequestBody(params, request) {
         const questions = {};
         for (const key in request.fields) {
@@ -1024,6 +1066,10 @@ var MistralAdapter;
         }
     }
     MistralAdapter.processSpeechResponse = processSpeechResponse;
+    function synthesize(params, input, format, sink, signal) {
+        return TTSUtil.synthesize(MistralAdapter, params, input, format, sink, signal);
+    }
+    MistralAdapter.synthesize = synthesize;
     function float32ToInt16(buffer) {
         const count = Math.floor(buffer.length / 4);
         const result = Buffer.alloc(count * 2);
@@ -1143,6 +1189,11 @@ var DIAdapter;
         };
     }
     DIAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    DIAdapter.processSpeechResponse = TTSUtil.processSpeechResponse;
+    function synthesize(params, input, format, sink, signal) {
+        return TTSUtil.synthesize(DIAdapter, params, input, format, sink, signal);
+    }
+    DIAdapter.synthesize = synthesize;
     function convertTo(params) {
         return {
             APIHost: params.APIHost,
@@ -1150,7 +1201,7 @@ var DIAdapter;
             prompt: params.positivePrompt,
             model: params.model,
             size: `${params.width ?? 1024}x${params.height ?? 1024}`,
-            n: params.batchCount ?? 1,
+            n: 1,
             response_format: "b64_json"
         };
     }
@@ -1160,10 +1211,8 @@ var DIAdapter;
             APIType: "",
             APIHost: data.APIHost ?? "",
             APIKey: data.APIKey ?? "",
-            APITool: "",
             positivePrompt: data.prompt ?? "",
-            model: data.model,
-            batchCount: data.n
+            model: data.model
         };
         if (data.size) {
             const parts = data.size.split("x");
@@ -1186,7 +1235,7 @@ var DIAdapter;
         }
     }
     DIAdapter.parse = parse;
-    async function generate(data, outputPath, signal) {
+    async function generate(data, outputPath, onProgress, signal) {
         if (!data.APIKey) {
             throw new Error("DeepInfra API key is missing");
         }
@@ -1225,7 +1274,7 @@ var DIAdapter;
             throw new Error("DeepInfra returned no images");
         }
         await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
-        return images;
+        return images[0];
     }
     DIAdapter.generate = generate;
     function extractContent(value) {
@@ -1357,14 +1406,6 @@ var TTSService;
         "mistral": MistralAdapter,
         "deepinfra": DIAdapter
     };
-    TTSService.defaultSettings = {
-        enabled: true,
-        APIType: "ollama",
-        APIHost: "http://localhost:11434/v1/audio/speech",
-        APIKey: "ollama",
-        model: "phonon:40m-en",
-        voice: "Zoey"
-    };
     async function synthesize(params, input, response) {
         input = SpeechText.normalize(input);
         if (input == "") {
@@ -1373,30 +1414,28 @@ var TTSService;
             return;
         }
         const adapter = adapters[params.APIType] ?? adapters["default"];
-        if (adapter.synthesize) {
-            const chunks = [];
+        let started = false;
+        try {
             await adapter.synthesize(params, input, "wav", (data) => {
-                chunks.push(data);
+                if (started == false) {
+                    response.writeHead(200, { "Content-Type": "audio/wav" });
+                    started = true;
+                }
+                response.write(data);
             });
-            response.writeHead(200, { "Content-Type": "audio/wav" });
-            for (const chunk of chunks) {
-                response.write(chunk);
+            if (started == false) {
+                response.writeHead(200, { "Content-Type": "audio/wav" });
             }
             response.end();
-            return;
         }
-        const result = await requestSpeech(params, input, "wav");
-        if (result.ok == false) {
-            const message = await result.text();
-            response.writeHead(result.status, CTTEXT);
-            response.end(message);
-            return;
+        catch (error) {
+            if (started) {
+                response.end();
+                return;
+            }
+            response.writeHead(error.status ?? 500, CTTEXT);
+            response.end(error.message ?? String(error));
         }
-        response.writeHead(200, { "Content-Type": "audio/wav" });
-        await streamSpeech(params, "wav", result, (data) => {
-            response.write(data);
-        });
-        response.end();
     }
     TTSService.synthesize = synthesize;
     async function synthesizePCM(params, input, sink, signal) {
@@ -1405,50 +1444,22 @@ var TTSService;
             return;
         }
         const adapter = adapters[params.APIType] ?? adapters["default"];
-        if (adapter.synthesize) {
-            await adapter.synthesize(params, input, "pcm", sink, signal);
-            return;
-        }
-        const result = await requestSpeech(params, input, "pcm", signal);
-        if (result.ok == false) {
-            throw new Error(await result.text());
-        }
-        await streamSpeech(params, "pcm", result, sink);
+        await adapter.synthesize(params, input, "pcm", sink, signal);
     }
     TTSService.synthesizePCM = synthesizePCM;
-    async function streamSpeech(params, format, result, sink) {
-        const adapter = adapters[params.APIType] ?? adapters["default"];
-        if (adapter.processSpeechResponse) {
-            await adapter.processSpeechResponse(params, format, result, sink);
-            return;
-        }
-        if (result.body) {
-            for await (const chunk of StreamUtil.asIterable(result.body)) {
-                sink(chunk);
-            }
-        }
-    }
-    function requestSpeech(params, input, format, signal) {
-        const adapter = adapters[params.APIType] ?? adapters["default"];
-        if (adapter.createSpeechRequestBody == null) {
-            throw new Error(`${params.APIType} TTS adapter has no request builder`);
-        }
-        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
-        const request = {
-            method: "POST",
-            headers,
-            body: JSON.stringify(adapter.createSpeechRequestBody(params, input, format))
-        };
-        if (signal) {
-            request.signal = signal;
-        }
-        return fetch(params.APIHost, request);
-    }
 })(TTSService || (TTSService = {}));
 var SpeechUtil;
 (function (SpeechUtil) {
     const maxSpeechLength = 500;
     const streams = {};
+    SpeechUtil.defaultSettings = {
+        enabled: true,
+        APIType: "ollama",
+        APIHost: "http://localhost:11434/v1/audio/speech",
+        APIKey: "ollama",
+        model: "phonon:40m-en",
+        voice: "Zoey"
+    };
     function open(chatID, settings, response) {
         close(chatID);
         if (settings == null || settings.enabled == false) {
@@ -1479,9 +1490,6 @@ var SpeechUtil;
             return;
         }
         stream.settings = settings;
-        if (settings.enabled == false) {
-            abort(chatID);
-        }
     }
     SpeechUtil.configure = configure;
     function feed(chatID, content, settings = null) {
@@ -1634,6 +1642,9 @@ var SpeechUtil;
         }
     }
     async function speak(stream, item) {
+        if (stream.settings.enabled == false) {
+            return;
+        }
         try {
             let count = 0;
             await TTSService.synthesizePCM(item.settings, item.text, (data) => {
@@ -2865,7 +2876,7 @@ var ParamsUtil;
 })(ParamsUtil || (ParamsUtil = {}));
 var DTHTTPAdapter;
 (function (DTHTTPAdapter) {
-    const generationEndpoint = "/sdapi/v1/txt2img";
+    const txt2imgEndpoint = "/sdapi/v1/txt2img";
     const img2imgEndpoint = "/sdapi/v1/img2img";
     function convertTo(params) {
         const result = {
@@ -2874,14 +2885,13 @@ var DTHTTPAdapter;
             inputImage: params.inputImage,
             prompt: params.positivePrompt,
             negative_prompt: params.negativePrompt,
-            batch_count: params.batchCount,
             seed: params.seed,
             seed_mode: params.seedMode,
             model: params.model,
             refiner_model: params.refinerModel,
             refiner_start: params.refinerStart,
-            loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
-            controls: params.controls.filter(control => control.file).map(convertControlTo),
+            loras: params.loras.map(convertLoRATo),
+            controls: params.controls.map(convertControlTo),
             sampler: params.sampler,
             steps: params.steps,
             guidance_scale: params.cfg,
@@ -2923,21 +2933,20 @@ var DTHTTPAdapter;
     DTHTTPAdapter.convertTo = convertTo;
     function convertFrom(data) {
         const result = {
-            APIType: "",
-            APIHost: data.APIHost ?? "",
-            APITool: "",
-            inputMode: data.inputMode ?? "path",
+            APIType: null,
+            APIHost: null,
+            APIKey: null,
+            inputMode: data.inputMode ?? null,
             inputImage: data.inputImage ?? null,
             positivePrompt: data.prompt ?? "",
             negativePrompt: data.negative_prompt ?? "",
-            batchCount: data.batch_count,
             seed: data.seed,
             seedMode: data.seed_mode,
             model: data.model,
             refinerModel: data.refiner_model,
             refinerStart: data.refiner_start,
-            loras: (data.loras ?? []).filter(lora => lora.file).map(convertLoRAFrom),
-            controls: (data.controls ?? []).filter(control => control.file).map(convertControlFrom),
+            loras: data.loras ? data.loras.map(convertLoRAFrom) : [],
+            controls: data.controls ? data.controls.map(convertControlFrom) : [],
             sampler: data.sampler,
             steps: data.steps,
             cfg: data.guidance_scale,
@@ -2948,7 +2957,7 @@ var DTHTTPAdapter;
             tiled: data.tiled_diffusion ?? false,
             tileSize: data.diffusion_tile_width,
             tileOverlap: data.diffusion_tile_overlap,
-            customSizeEmbed: data.original_width != null
+            customSizeEmbed: checkSizes(data)
         };
         if (data.hires_fix) {
             result.hiRes = true;
@@ -2973,6 +2982,39 @@ var DTHTTPAdapter;
         return result;
     }
     DTHTTPAdapter.convertFrom = convertFrom;
+    function checkSizes(data) {
+        if (data.original_width) {
+            if (data.original_width - data.width) {
+                return true;
+            }
+        }
+        if (data.original_height) {
+            if (data.original_height - data.height) {
+                return true;
+            }
+        }
+        if (data.target_width) {
+            if (data.target_width - data.width) {
+                return true;
+            }
+        }
+        if (data.target_height) {
+            if (data.target_height - data.height) {
+                return true;
+            }
+        }
+        if (data.negative_original_width) {
+            if (data.negative_original_width - data.width) {
+                return true;
+            }
+        }
+        if (data.negative_original_height) {
+            if (data.negative_original_height - data.height) {
+                return true;
+            }
+        }
+        return false;
+    }
     function parse(data) {
         try {
             return JSON.parse(data);
@@ -2982,26 +3024,45 @@ var DTHTTPAdapter;
         }
     }
     DTHTTPAdapter.parse = parse;
-    async function generate(data, outputPath, signal) {
+    async function generate(data, outputPath, onProgress, signal) {
         const config = { ...data };
         delete config.APIHost;
         delete config.inputMode;
         delete config.inputImage;
+        let endpoint = txt2imgEndpoint;
         if (data.inputImage) {
-            config.init_images = [readInputImage(data)];
-            const response = await forward(data.APIHost, img2imgEndpoint, "POST", JSON.stringify(config), signal);
-            return response.images ?? [];
+            if (data.inputMode == "path") {
+                const buffer = await NodeUtil.readFile(data.inputImage);
+                config.init_images = [buffer.toString("base64")];
+            }
+            else {
+                config.init_images = [data.inputImage];
+            }
+            endpoint = img2imgEndpoint;
         }
-        const response = await forward(data.APIHost, generationEndpoint, "POST", JSON.stringify(config), signal);
-        return response.images ?? [];
+        const body = JSON.stringify(config);
+        const response = await forward(data.APIHost, endpoint, body, signal);
+        if (response) {
+            if (response.images) {
+                if (response.images.length) {
+                    return response.images[0];
+                }
+            }
+        }
+        console.warn("Draw Things API returned no images");
+        return null;
     }
     DTHTTPAdapter.generate = generate;
-    function readInputImage(data) {
-        if (data.inputMode == "path") {
-            const buffer = NodeUtil.fs.readFileSync(data.inputImage);
-            return buffer.toString("base64");
+    async function forward(APIHost, endpoint, body, signal) {
+        const response = await fetch(`${APIHost}${endpoint}`, { method: "POST", headers: CTJSON, body, signal });
+        const text = await response.text();
+        try {
+            return JSON.parse(text);
         }
-        return data.inputImage;
+        catch {
+            console.warn("unable to parse Draw Things API response");
+            return null;
+        }
     }
     function convertLoRATo(param) {
         return { file: param.file, weight: param.weight };
@@ -3013,48 +3074,23 @@ var DTHTTPAdapter;
         return {
             file: param.file,
             weight: param.weight,
-            control_importance: param.priority ?? "balanced",
             guidance_start: param.start ?? 0,
             guidance_end: param.end ?? 1,
-            input_override: param.inputOverride ?? "",
-            target_blocks: param.targetBlocks ?? [],
+            control_importance: "balanced",
+            input_override: "",
             no_prompt: false,
+            global_average_pooling: false,
             down_sampling_rate: 1,
-            global_average_pooling: false
+            target_blocks: []
         };
     }
     function convertControlFrom(param) {
         return {
             file: param.file,
             weight: param.weight,
-            priority: param.control_importance,
             start: param.guidance_start,
-            end: param.guidance_end,
-            inputOverride: param.input_override,
-            targetBlocks: param.target_blocks
+            end: param.guidance_end
         };
-    }
-    async function forward(APIHost, endpoint, method, body, signal) {
-        const url = `${APIHost}${endpoint}`;
-        const response = await fetch(url, {
-            method,
-            headers: body ? { "Content-Type": "application/json" } : {},
-            body,
-            signal
-        });
-        if (response.ok == false) {
-            const errorText = await response.text();
-            console.error(`Draw Things API error ${response.status}:`, errorText);
-            throw new Error(`Draw Things API returned ${response.status}: ${errorText.substring(0, 500)}`);
-        }
-        const text = await response.text();
-        try {
-            return JSON.parse(text);
-        }
-        catch (error) {
-            console.error("Failed to parse response:", text.substring(0, 500));
-            throw error;
-        }
     }
 })(DTHTTPAdapter || (DTHTTPAdapter = {}));
 var DTCLIAdapter;
@@ -3087,24 +3123,21 @@ var DTCLIAdapter;
         "Scale Alike"
     ];
     function convertTo(params) {
-        const sampler = samplerNames.indexOf(params.sampler);
-        const seedMode = seedModeNames.indexOf(params.seedMode);
         const result = {
-            APITool: params.APITool,
-            modelsFolder: params.modelsFolder,
+            APIHost: params.APIHost,
             inputMode: params.inputMode,
             inputImage: params.inputImage,
+            modelsFolder: params.modelsFolder,
             prompt: params.positivePrompt,
             negativePrompt: params.negativePrompt,
             seed: params.seed,
-            seedMode,
-            batchCount: params.batchCount,
+            seedMode: seedModeNames.indexOf(params.seedMode),
             model: params.model,
             refinerModel: params.refinerModel,
             refinerStart: params.refinerStart,
             loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
             controls: params.controls.filter(control => control.file).map(convertControlTo),
-            sampler,
+            sampler: samplerNames.indexOf(params.sampler),
             steps: params.steps,
             guidanceScale: params.cfg,
             shift: params.shift,
@@ -3145,15 +3178,14 @@ var DTCLIAdapter;
     DTCLIAdapter.convertTo = convertTo;
     function convertFrom(data) {
         const result = {
-            APIType: "",
-            APIHost: "",
-            APITool: data.APITool ?? "",
-            modelsFolder: data.modelsFolder ?? null,
-            inputMode: data.inputMode ?? "path",
+            APIType: null,
+            APIHost: null,
+            APIKey: null,
+            inputMode: data.inputMode ?? null,
             inputImage: data.inputImage ?? null,
+            modelsFolder: data.modelsFolder ?? null,
             positivePrompt: data.prompt ?? "",
             negativePrompt: data.negativePrompt ?? "",
-            batchCount: data.batchCount,
             seed: data.seed,
             seedMode: seedModeNames[data.seedMode],
             model: data.model,
@@ -3171,7 +3203,13 @@ var DTCLIAdapter;
             tiled: data.tiledDiffusion ?? false,
             tileSize: data.diffusionTileWidth,
             tileOverlap: data.diffusionTileOverlap,
-            customSizeEmbed: data.originalImageWidth != null
+            customSizeEmbed: checkSizes(data),
+            originalWidth: data.originalImageWidth,
+            originalHeight: data.originalImageHeight,
+            targetWidth: data.targetImageWidth,
+            targetHeight: data.targetImageHeight,
+            negativeWidth: data.negativeOriginalImageWidth,
+            negativeHeight: data.negativeOriginalImageHeight
         };
         if (data.hiresFix) {
             result.hiRes = true;
@@ -3187,15 +3225,42 @@ var DTCLIAdapter;
             result.hiResWidth = data.hiresFixWidth;
             result.hiResHeight = data.hiresFixHeight;
         }
-        result.originalWidth = data.originalImageWidth;
-        result.originalHeight = data.originalImageHeight;
-        result.targetWidth = data.targetImageWidth;
-        result.targetHeight = data.targetImageHeight;
-        result.negativeWidth = data.negativeOriginalImageWidth;
-        result.negativeHeight = data.negativeOriginalImageHeight;
         return result;
     }
     DTCLIAdapter.convertFrom = convertFrom;
+    function checkSizes(data) {
+        if (data.originalImageWidth) {
+            if (data.originalImageWidth - data.width) {
+                return true;
+            }
+        }
+        if (data.originalImageHeight) {
+            if (data.originalImageHeight - data.height) {
+                return true;
+            }
+        }
+        if (data.targetImageWidth) {
+            if (data.targetImageWidth - data.width) {
+                return true;
+            }
+        }
+        if (data.targetImageHeight) {
+            if (data.targetImageHeight - data.height) {
+                return true;
+            }
+        }
+        if (data.negativeOriginalImageWidth) {
+            if (data.negativeOriginalImageWidth - data.width) {
+                return true;
+            }
+        }
+        if (data.negativeOriginalImageHeight) {
+            if (data.negativeOriginalImageHeight - data.height) {
+                return true;
+            }
+        }
+        return false;
+    }
     function parse(data) {
         try {
             return JSON.parse(data);
@@ -3205,226 +3270,120 @@ var DTCLIAdapter;
         }
     }
     DTCLIAdapter.parse = parse;
-    async function generate(data, outputPath, signal, onProgress) {
-        const tool = data.APITool ?? "draw-things-cli";
+    async function generate(data, outputPath, onProgress, signal) {
+        const tool = data.APIHost ?? "draw-things-cli";
         const config = { ...data };
-        delete config.APITool;
-        delete config.modelsFolder;
+        delete config.APIHost;
         delete config.inputMode;
         delete config.inputImage;
+        delete config.modelsFolder;
         delete config.prompt;
         delete config.negativePrompt;
-        const configJson = JSON.stringify(config);
         const args = [
             "generate",
-            "--config-json", configJson,
-            "-p", data.prompt ?? "",
-            "--output", outputPath,
+            "--config-json", JSON.stringify(config),
+            "--models-dir", data.modelsFolder ?? "",
             "--model", data.model ?? "",
-            "--models-dir", data.modelsFolder ?? ""
+            "--prompt", data.prompt ?? "",
+            "--output", outputPath
         ];
-        let inputPath = null;
-        if (data.inputImage) {
-            if (data.inputMode == "path") {
-                inputPath = data.inputImage;
-            }
-            else {
-                inputPath = `${outputPath}.input.png`;
-                await NodeUtil.writeFile(inputPath, Buffer.from(data.inputImage, "base64"));
-            }
-            args.push("--image", inputPath);
-        }
         if (data.negativePrompt) {
             args.push("--negative-prompt", data.negativePrompt);
         }
+        if (data.inputImage) {
+            if (data.inputMode == "raw") {
+                await NodeUtil.writeFile(`${outputPath}.input.png`, Buffer.from(data.inputImage, "base64"));
+                args.push("--image", `${outputPath}.input.png`);
+            }
+            else {
+                args.push("--image", data.inputImage);
+            }
+        }
         try {
-            return await spawn(tool, args, outputPath, signal, onProgress);
+            return await spawn(tool, args, outputPath, onProgress, signal);
         }
         finally {
-            if (inputPath && data.inputMode == "raw") {
+            if (data.inputImage && data.inputMode == "raw") {
                 try {
-                    await NodeUtil.remove(inputPath);
+                    await NodeUtil.remove(`${outputPath}.input.png`);
                 }
                 catch {
+                    console.warn(`input image removed while generating`);
                 }
             }
         }
     }
     DTCLIAdapter.generate = generate;
-    function spawn(tool, args, outputPath, signal, onProgress) {
-        const directory = NodeUtil.path.dirname(outputPath);
-        const before = new Set();
-        try {
-            for (const name of NodeUtil.fs.readdirSync(directory)) {
-                before.add(name);
-            }
-        }
-        catch {
-        }
-        const child = NodeUtil.process.spawn(tool, args);
-        return new Promise((resolve, reject) => {
-            let stderr = "";
-            let progressText = "";
-            const collectProgress = (text) => {
-                if (!onProgress) {
-                    return;
-                }
-                progressText += text;
-                if (progressText.length > 4096) {
-                    progressText = progressText.slice(-4096);
-                }
-                const percentage = parseProgress(progressText);
-                if (percentage != null) {
+    async function spawn(tool, args, outputPath, onProgress, signal) {
+        const outCallback = (text) => {
+            if (onProgress) {
+                const percentage = parseProgress(text);
+                if (percentage) {
                     onProgress(percentage);
                 }
-            };
-            const abortCallback = () => child.kill();
-            if (signal) {
-                signal.addEventListener("abort", abortCallback);
             }
-            child.stdout.on("data", data => {
-                const str = data.toString();
-                process.stdout.write(str);
-                collectProgress(str);
-            });
-            child.stderr.on("data", data => {
-                const str = data.toString();
-                stderr += str;
-                process.stderr.write(str);
-                collectProgress(str);
-            });
-            child.on("close", code => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                if (signal && signal.aborted) {
-                    reject(new Error("Generation aborted"));
-                }
-                else if (code != 0) {
-                    console.error(`draw-things-cli failed with code ${code}`);
-                    reject(new Error(`draw-things-cli failed: ${stderr}`));
-                }
-                else {
-                    const paths = collectOutputPaths(outputPath, before);
-                    if (paths.length == 0) {
-                        reject(new Error(`Output file not found: ${outputPath}`));
-                        return;
-                    }
-                    try {
-                        const images = paths.map(path => NodeUtil.fs.readFileSync(path).toString("base64"));
-                        for (const path of paths) {
-                            if (path != outputPath) {
-                                try {
-                                    NodeUtil.fs.rmSync(path);
-                                }
-                                catch {
-                                }
-                            }
-                        }
-                        resolve(images);
-                    }
-                    catch (error) {
-                        reject(new Error(`Failed to read output image: ${error}`));
-                    }
-                }
-            });
-            child.on("error", error => {
-                if (signal) {
-                    signal.removeEventListener("abort", abortCallback);
-                }
-                console.error("Failed to spawn draw-things-cli:", error);
-                reject(error);
-            });
-        });
-    }
-    function collectOutputPaths(outputPath, before) {
-        const directory = NodeUtil.path.dirname(outputPath);
-        const base = NodeUtil.path.basename(outputPath);
-        let names = [];
+        };
+        const code = await NodeUtil.streamProcess(tool, args, "", outCallback, outCallback, signal);
+        if (code) {
+            console.warn(`draw-things-cli failed with code ${code}`);
+        }
         try {
-            names = NodeUtil.fs.readdirSync(directory);
+            const data = await NodeUtil.readFile(outputPath);
+            return data.toString("base64");
         }
-        catch {
-            names = [];
-        }
-        const result = [];
-        let baseFound = false;
-        for (const name of names) {
-            if (before.has(name)) {
-                continue;
-            }
-            if (name == base) {
-                baseFound = true;
-                continue;
-            }
-            if (name.endsWith(".input.png")) {
-                continue;
-            }
-            if (/\.(png|jpe?g|webp)$/i.test(name) == false) {
-                continue;
-            }
-            result.push(name);
-        }
-        result.sort();
-        if (baseFound) {
-            result.unshift(base);
-        }
-        else if (result.length == 0 && NodeUtil.fs.existsSync(outputPath)) {
-            result.push(base);
-        }
-        return result.map(name => NodeUtil.getPath(directory, name));
-    }
-    function parseProgress(text) {
-        let percentage = null;
-        let match;
-        const percentPattern = /(\d+(?:\.\d+)?)\s*%/g;
-        while (match = percentPattern.exec(text)) {
-            percentage = parseFloat(match[1]);
-        }
-        if (percentage == null) {
-            const stepPattern = /(\d+)\s*\/\s*(\d+)/g;
-            while (match = stepPattern.exec(text)) {
-                const value = parseInt(match[1]);
-                const total = parseInt(match[2]);
-                if (total && value <= total) {
-                    percentage = value / total * 100;
-                }
-            }
-        }
-        if (percentage == null) {
+        catch (error) {
+            console.warn(`error reading draw-things-cli output`);
+            console.warn(error);
             return null;
         }
-        return Math.max(0, Math.min(100, percentage));
+    }
+    function parseProgress(text) {
+        let match = text.match(/(\d+(?:\.\d+)?)\s?%/);
+        if (match) {
+            return `${Math.floor(parseFloat(match[1]))} %`;
+        }
+        match = text.match(/(\d+)\s?\/\s?(\d+)/);
+        if (match) {
+            return `${match[1]} / ${match[2]}`;
+        }
+        match = text.match(/(\d+)\s?steps/);
+        if (match) {
+            return `${match[1]} steps`;
+        }
+        return null;
     }
     function convertLoRATo(param) {
-        return { file: param.file, weight: param.weight };
+        return {
+            file: param.file,
+            weight: param.weight
+        };
     }
     function convertLoRAFrom(param) {
-        return { file: param.file, weight: param.weight };
+        return {
+            file: param.file,
+            weight: param.weight
+        };
     }
     function convertControlTo(param) {
         return {
             file: param.file,
             weight: param.weight,
-            controlImportance: param.priority ?? "balanced",
             guidanceStart: param.start ?? 0,
             guidanceEnd: param.end ?? 1,
+            controlImportance: "balanced",
+            inputOverride: "",
             noPrompt: false,
-            downSamplingRate: 1,
             globalAveragePooling: false,
-            inputOverride: param.inputOverride ?? "",
-            targetBlocks: param.targetBlocks ?? []
+            downSamplingRate: 1,
+            targetBlocks: []
         };
     }
     function convertControlFrom(param) {
         return {
             file: param.file,
             weight: param.weight,
-            priority: param.controlImportance,
             start: param.guidanceStart,
-            end: param.guidanceEnd,
-            inputOverride: param.inputOverride,
-            targetBlocks: param.targetBlocks
+            end: param.guidanceEnd
         };
     }
 })(DTCLIAdapter || (DTCLIAdapter = {}));
@@ -3451,7 +3410,6 @@ var StabilityAdapter;
             negative_prompt: params.negativePrompt,
             aspect_ratio: getAspectRatio(params.width, params.height),
             seed: params.seed,
-            style_preset: params.stylePreset,
             output_format: "png"
         };
     }
@@ -3461,11 +3419,9 @@ var StabilityAdapter;
             APIType: "",
             APIHost: data.APIHost ?? "",
             APIKey: data.APIKey ?? "",
-            APITool: "",
             positivePrompt: data.prompt ?? "",
             negativePrompt: data.negative_prompt ?? "",
-            seed: data.seed,
-            stylePreset: data.style_preset
+            seed: data.seed
         };
         if (data.aspect_ratio) {
             const aspectRatio = findAspectRatio(data.aspect_ratio);
@@ -3484,7 +3440,7 @@ var StabilityAdapter;
         }
     }
     StabilityAdapter.parse = parse;
-    async function generate(data, outputPath, signal) {
+    async function generate(data, outputPath, onProgress, signal) {
         if (!data.APIKey) {
             throw new Error("Stability API key is missing");
         }
@@ -3497,9 +3453,6 @@ var StabilityAdapter;
         }
         if (data.seed != null) {
             form.append("seed", String(data.seed));
-        }
-        if (data.style_preset) {
-            form.append("style_preset", data.style_preset);
         }
         const host = data.APIHost || defaultAPIHost;
         const response = await fetch(`${host}${generationEndpoint}`, {
@@ -3518,7 +3471,7 @@ var StabilityAdapter;
         }
         const buffer = Buffer.from(await response.arrayBuffer());
         await NodeUtil.writeFile(outputPath, buffer);
-        return [buffer.toString("base64")];
+        return buffer.toString("base64");
     }
     StabilityAdapter.generate = generate;
     function getAspectRatio(width, height) {
@@ -3556,7 +3509,7 @@ var ReplicateAdapter;
             width: params.width,
             height: params.height,
             seed: params.seed,
-            num_outputs: params.batchCount,
+            num_outputs: 1,
             num_inference_steps: params.steps,
             guidance_scale: params.cfg
         };
@@ -3577,13 +3530,11 @@ var ReplicateAdapter;
             APIType: "",
             APIHost: data.APIHost ?? "",
             APIKey: data.APIKey ?? "",
-            APITool: "",
             positivePrompt: input.prompt ?? "",
             negativePrompt: input.negative_prompt ?? "",
             width: input.width,
             height: input.height,
             seed: input.seed,
-            batchCount: input.num_outputs,
             steps: input.num_inference_steps,
             cfg: input.guidance_scale,
             model: data.model
@@ -3599,7 +3550,7 @@ var ReplicateAdapter;
         }
     }
     ReplicateAdapter.parse = parse;
-    async function generate(data, outputPath, signal) {
+    async function generate(data, outputPath, onProgress, signal) {
         if (!data.APIKey) {
             throw new Error("Replicate API key is missing");
         }
@@ -3616,14 +3567,14 @@ var ReplicateAdapter;
             throw new Error("Replicate returned no images");
         }
         await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
-        return images;
+        return images[0];
     }
     ReplicateAdapter.generate = generate;
     async function listModels(params) {
         return [defaultUpscaleModel, "jingyunliang/swinir"];
     }
     ReplicateAdapter.listModels = listModels;
-    async function upscale(params, inputPath, outputPath, onProgress) {
+    async function upscale(params, inputPath, outputPath, onProgress, signal) {
         if (!params.APIKey) {
             throw new Error("Replicate API key is missing");
         }
@@ -3631,17 +3582,14 @@ var ReplicateAdapter;
         const model = params.model || defaultUpscaleModel;
         const image = NodeUtil.fs.readFileSync(inputPath).toString("base64");
         const input = { image: `data:${getMime(image)};base64,${image}` };
-        const prediction = await createPrediction(host, params.APIKey, model, input, null);
-        const output = await waitForPrediction(host, params.APIKey, prediction, null);
+        const prediction = await createPrediction(host, params.APIKey, model, input, signal);
+        const output = await waitForPrediction(host, params.APIKey, prediction, signal);
         const urls = getOutputUrls(output);
         if (urls.length == 0) {
             throw new Error("Replicate returned no images");
         }
-        const buffer = await downloadImage(urls[0], params.APIKey, null);
+        const buffer = await downloadImage(urls[0], params.APIKey, signal);
         await NodeUtil.writeFile(outputPath, buffer);
-        if (onProgress) {
-            onProgress(100);
-        }
         return buffer.toString("base64");
     }
     ReplicateAdapter.upscale = upscale;
@@ -3793,14 +3741,13 @@ var ImageGenService;
     };
     ImageGenService.defaults = {
         APIType: "default",
-        APIHost: null,
-        APITool: "draw-things-cli",
+        APIHost: "draw-things-cli",
+        APIKey: null,
         modelsFolder: null,
         inputMode: "path",
         inputImage: null,
         positivePrompt: "",
         negativePrompt: "",
-        batchCount: 1,
         seed: 0,
         seedMode: "Scale Alike",
         refinerStart: 0.5,
@@ -3811,7 +3758,7 @@ var ImageGenService;
         cfg: 5,
         shift: 1,
         sss: 0.3,
-        strength: 0.5,
+        strength: 1,
         width: 768,
         height: 512,
         hiRes: false,
@@ -3820,7 +3767,7 @@ var ImageGenService;
         hiResStrength: 0.5,
         tiled: false,
         tileSize: 768,
-        tileOverlap: 256,
+        tileOverlap: 128,
         customSizeEmbed: false,
         originalWidth: 768,
         originalHeight: 512,
@@ -3831,16 +3778,24 @@ var ImageGenService;
     };
     function normalize(params) {
         const result = { ...ImageGenService.defaults, ...params };
+        result.loras = [];
+        if (params.loras) {
+            for (const lora of params.loras) {
+                if (lora.file) {
+                    result.loras.push({ ...lora });
+                }
+            }
+        }
+        result.controls = [];
+        if (params.controls) {
+            for (const control of params.controls) {
+                if (control.file) {
+                    result.controls.push({ ...control });
+                }
+            }
+        }
         result.hiResWidth = params.hiResWidth ?? result.width;
         result.hiResHeight = params.hiResHeight ?? result.height;
-        result.originalWidth = params.originalWidth ?? result.width;
-        result.originalHeight = params.originalHeight ?? result.height;
-        result.targetWidth = params.targetWidth ?? result.width;
-        result.targetHeight = params.targetHeight ?? result.height;
-        result.negativeWidth = params.negativeWidth ?? result.width;
-        result.negativeHeight = params.negativeHeight ?? result.height;
-        result.tileSize = params.tileSize ?? ImageGenService.defaults.tileSize;
-        result.tileOverlap = params.tileOverlap ?? ImageGenService.defaults.tileOverlap;
         if (result.hiRes) {
             const width = Math.min(result.width, result.hiResWidth);
             const height = Math.min(result.height, result.hiResHeight);
@@ -3849,13 +3804,29 @@ var ImageGenService;
             result.width = width;
             result.height = height;
         }
+        if (result.customSizeEmbed) {
+            result.originalWidth = params.originalWidth ?? result.width;
+            result.originalHeight = params.originalHeight ?? result.height;
+            result.targetWidth = params.targetWidth ?? result.width;
+            result.targetHeight = params.targetHeight ?? result.height;
+            result.negativeWidth = params.negativeWidth ?? result.width;
+            result.negativeHeight = params.negativeHeight ?? result.height;
+        }
+        else {
+            result.originalWidth = result.width;
+            result.originalHeight = result.height;
+            result.targetWidth = result.width;
+            result.targetHeight = result.height;
+            result.negativeWidth = result.width;
+            result.negativeHeight = result.height;
+        }
         return result;
     }
     ImageGenService.normalize = normalize;
-    async function generate(params, outputPath, signal, onProgress) {
+    async function generate(params, outputPath, onProgress, signal) {
         const adapter = adapters[params.APIType] ?? adapters["default"];
         const converted = adapter.convertTo(normalize(params));
-        return adapter.generate(converted, outputPath, signal, onProgress);
+        return adapter.generate(converted, outputPath, onProgress, signal);
     }
     ImageGenService.generate = generate;
     function parse(APIType, data) {
@@ -3922,11 +3893,10 @@ var ImageGenUtil;
         const height = parseInt(values.height) || imageGenerateDefaults.height;
         const outputPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `image-generate-${Date.now()}-${Math.floor(Math.random() * 100000)}.png`);
         params.handler.streamInfo("Generating image:");
-        let images;
+        let image;
         try {
-            images = await ImageGenService.generate({
+            image = await ImageGenService.generate({
                 ...ImageGenService.defaults,
-                APITool: "draw-things-cli",
                 modelsFolder: drawThingsModels,
                 positivePrompt: prompt,
                 model,
@@ -3942,13 +3912,13 @@ var ImageGenUtil;
         }
         catch (error) {
             console.warn(error);
-            images = [];
+            image = null;
         }
         await removeTemporaryImage(outputPath);
-        if (images.length == 0) {
+        if (image == null) {
             return reportEntry("image-generate", "generation failed");
         }
-        return catalogImage(images[0], prompt);
+        return catalogImage(image, prompt);
     }
     ImageGenUtil.generateAction = generateAction;
     async function prismsGenerateAction(params, entry, args) {
@@ -9838,7 +9808,7 @@ var ChatUtil;
         generate: GenerateUtil.defaultSettings,
         memory: MemoryUtil.defaultSettings,
         actions: ActionsUtil.defaultSettings,
-        tts: TTSService.defaultSettings
+        tts: SpeechUtil.defaultSettings
     };
     const chatsPath = SettingsUtil.getLocation("/ThinkTank/Agora/Chats");
     const defaultChatSettings = {
@@ -10984,7 +10954,7 @@ var AgoraServer;
     AgoraServer.handleAbort = handleAbort;
     async function handleSpeech(requestData, response) {
         if (requestData.text) {
-            await TTSService.synthesize(TTSService.defaultSettings, requestData.text, response);
+            await TTSService.synthesize(SpeechUtil.defaultSettings, requestData.text, response);
         }
         else {
             response.writeHead(400, CTTEXT);
@@ -10996,7 +10966,7 @@ var AgoraServer;
         const url = new URL("http://" + request.headers.host + request.url);
         const chatID = url.searchParams.get("chatID");
         if (chatID) {
-            SpeechUtil.open(chatID, TTSService.defaultSettings, response);
+            SpeechUtil.open(chatID, SpeechUtil.defaultSettings, response);
             const settings = await ParamsUtil.getCombinedSettings(chatID);
             SpeechUtil.configure(chatID, settings.tts);
             if (url.searchParams.get("again")) {

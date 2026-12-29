@@ -1,3 +1,5 @@
+/// <reference path="../Common/Globals.ts" />
+
 interface ImageGenLoRA {
 	file: string;
 	weight: number;
@@ -6,29 +8,21 @@ interface ImageGenLoRA {
 interface ImageGenControl {
 	file: string;
 	weight: number;
-	priority?: string;
-	start?: number;
-	end?: number;
-	inputOverride?: string;
-	targetBlocks?: any;
+	start: number;
+	end: number;
 }
 
-type ImageInputMode = "path" | "raw";
-
-type ProgressHandler = (percentage: number) => void;
+type ImageInputMode = "raw" | "path";
 
 interface ImageGenParams {
 	APIType: string;
 	APIHost: string;
-	APIKey?: string;
-	APITool: string;
-	modelsFolder?: string;
+	APIKey: string;
 	inputMode?: ImageInputMode;
 	inputImage?: string;
+	modelsFolder?: string;
 	positivePrompt?: string;
 	negativePrompt?: string;
-	stylePreset?: string;
-	batchCount?: number;
 	seed?: number;
 	seedMode?: string;
 	model?: string;
@@ -60,9 +54,10 @@ interface ImageGenParams {
 	negativeHeight?: number;
 }
 
+// TODO: Improve this.
 interface ImageGenAdapter {
 	convertTo(params: ImageGenParams): any;
 	convertFrom(data: any): ImageGenParams;
 	parse(data: string): any;
-	generate(data: any, outputPath: string, signal: AbortSignal, onProgress?: ProgressHandler): Promise<string[]>;
+	generate(data: any, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string>;
 }

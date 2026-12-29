@@ -1,68 +1,67 @@
 /// <reference path="../Common/NodeUtil.ts" />
 /// <reference path="./ImageGenAdapter.ts" />
 
-interface DTSImageGenLoRA {
-	file: string;
-	weight: number;
-}
-
-interface DTSImageGenControl {
-	file: string;
-	weight: number;
-	controlImportance: string;
-	guidanceStart: number;
-	guidanceEnd: number;
-	noPrompt: boolean;
-	downSamplingRate: number;
-	globalAveragePooling: boolean;
-	inputOverride: string;
-	targetBlocks: any;
-}
-
-interface DTSImageGenParams {
-	APITool?: string;
-	modelsFolder?: string;
-	inputMode?: ImageInputMode;
-	inputImage?: string;
-	prompt?: string;
-	negativePrompt?: string;
-	seed?: number;
-	seedMode?: number;
-	batchCount?: number;
-	model?: string;
-	refinerModel?: string;
-	refinerStart?: number;
-	loras?: DTSImageGenLoRA[];
-	controls?: DTSImageGenControl[];
-	sampler?: number;
-	steps?: number;
-	guidanceScale?: number;
-	shift?: number;
-	stochasticSamplingGamma?: number;
-	strength?: number;
-	width?: number;
-	height?: number;
-	hiresFix?: boolean;
-	hiresFixWidth?: number;
-	hiresFixHeight?: number;
-	hiresFixStrength?: number;
-	tiledDecoding?: boolean;
-	decodingTileWidth?: number;
-	decodingTileHeight?: number;
-	decodingTileOverlap?: number;
-	tiledDiffusion?: boolean;
-	diffusionTileWidth?: number;
-	diffusionTileHeight?: number;
-	diffusionTileOverlap?: number;
-	originalImageWidth?: number;
-	originalImageHeight?: number;
-	targetImageWidth?: number;
-	targetImageHeight?: number;
-	negativeOriginalImageWidth?: number;
-	negativeOriginalImageHeight?: number;
-}
-
 namespace DTCLIAdapter {
+	interface DTCLILoRA {
+		file: string;
+		weight: number;
+	}
+
+	interface DTCLIControl {
+		file: string;
+		weight: number;
+		controlImportance: string;
+		guidanceStart: number;
+		guidanceEnd: number;
+		noPrompt: boolean;
+		downSamplingRate: number;
+		globalAveragePooling: boolean;
+		inputOverride: string;
+		targetBlocks: any;
+	}
+
+	interface DTCLIParams {
+		APIHost?: string;
+		inputMode?: ImageInputMode;
+		inputImage?: string;
+		modelsFolder?: string;
+		prompt?: string;
+		negativePrompt?: string;
+		seed?: number;
+		seedMode?: number;
+		model?: string;
+		refinerModel?: string;
+		refinerStart?: number;
+		loras?: DTCLILoRA[];
+		controls?: DTCLIControl[];
+		sampler?: number;
+		steps?: number;
+		guidanceScale?: number;
+		shift?: number;
+		stochasticSamplingGamma?: number;
+		strength?: number;
+		width?: number;
+		height?: number;
+		hiresFix?: boolean;
+		hiresFixWidth?: number;
+		hiresFixHeight?: number;
+		hiresFixStrength?: number;
+		tiledDecoding?: boolean;
+		decodingTileWidth?: number;
+		decodingTileHeight?: number;
+		decodingTileOverlap?: number;
+		tiledDiffusion?: boolean;
+		diffusionTileWidth?: number;
+		diffusionTileHeight?: number;
+		diffusionTileOverlap?: number;
+		originalImageWidth?: number;
+		originalImageHeight?: number;
+		targetImageWidth?: number;
+		targetImageHeight?: number;
+		negativeOriginalImageWidth?: number;
+		negativeOriginalImageHeight?: number;
+	}
+
 	const samplerNames = [
 		"DPM++ 2M Karras",
 		"Euler a",
@@ -92,25 +91,22 @@ namespace DTCLIAdapter {
 		"Scale Alike"
 	];
 
-	export function convertTo(params: ImageGenParams): DTSImageGenParams {
-		const sampler = samplerNames.indexOf(params.sampler);
-		const seedMode = seedModeNames.indexOf(params.seedMode);
-		const result: DTSImageGenParams = {
-			APITool: params.APITool,
-			modelsFolder: params.modelsFolder,
+	export function convertTo(params: ImageGenParams): DTCLIParams {
+		const result: DTCLIParams = {
+			APIHost: params.APIHost,
 			inputMode: params.inputMode,
 			inputImage: params.inputImage,
+			modelsFolder: params.modelsFolder,
 			prompt: params.positivePrompt,
 			negativePrompt: params.negativePrompt,
 			seed: params.seed,
-			seedMode,
-			batchCount: params.batchCount,
+			seedMode: seedModeNames.indexOf(params.seedMode),
 			model: params.model,
 			refinerModel: params.refinerModel,
 			refinerStart: params.refinerStart,
 			loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
 			controls: params.controls.filter(control => control.file).map(convertControlTo),
-			sampler,
+			sampler: samplerNames.indexOf(params.sampler),
 			steps: params.steps,
 			guidanceScale: params.cfg,
 			shift: params.shift,
@@ -148,17 +144,16 @@ namespace DTCLIAdapter {
 		return result;
 	}
 
-	export function convertFrom(data: DTSImageGenParams): ImageGenParams {
+	export function convertFrom(data: DTCLIParams): ImageGenParams {
 		const result: ImageGenParams = {
-			APIType: "",
-			APIHost: "",
-			APITool: data.APITool ?? "",
-			modelsFolder: data.modelsFolder ?? null,
-			inputMode: data.inputMode ?? "path",
+			APIType: null,
+			APIHost: null,
+			APIKey: null,
+			inputMode: data.inputMode ?? null,
 			inputImage: data.inputImage ?? null,
+			modelsFolder: data.modelsFolder ?? null,
 			positivePrompt: data.prompt ?? "",
 			negativePrompt: data.negativePrompt ?? "",
-			batchCount: data.batchCount,
 			seed: data.seed,
 			seedMode: seedModeNames[data.seedMode],
 			model: data.model,
@@ -176,7 +171,13 @@ namespace DTCLIAdapter {
 			tiled: data.tiledDiffusion ?? false,
 			tileSize: data.diffusionTileWidth,
 			tileOverlap: data.diffusionTileOverlap,
-			customSizeEmbed: data.originalImageWidth != null
+			customSizeEmbed: checkSizes(data),
+			originalWidth: data.originalImageWidth,
+			originalHeight: data.originalImageHeight,
+			targetWidth: data.targetImageWidth,
+			targetHeight: data.targetImageHeight,
+			negativeWidth: data.negativeOriginalImageWidth,
+			negativeHeight: data.negativeOriginalImageHeight
 		};
 		if (data.hiresFix) {
 			result.hiRes = true;
@@ -191,16 +192,44 @@ namespace DTCLIAdapter {
 			result.hiResWidth = data.hiresFixWidth;
 			result.hiResHeight = data.hiresFixHeight;
 		}
-		result.originalWidth = data.originalImageWidth;
-		result.originalHeight = data.originalImageHeight;
-		result.targetWidth = data.targetImageWidth;
-		result.targetHeight = data.targetImageHeight;
-		result.negativeWidth = data.negativeOriginalImageWidth;
-		result.negativeHeight = data.negativeOriginalImageHeight;
 		return result;
 	}
 
-	export function parse(data: string): DTSImageGenParams {
+	function checkSizes(data: DTCLIParams): boolean {
+		if (data.originalImageWidth) {
+			if (data.originalImageWidth - data.width) {
+				return true;
+			}
+		}
+		if (data.originalImageHeight) {
+			if (data.originalImageHeight - data.height) {
+				return true;
+			}
+		}
+		if (data.targetImageWidth) {
+			if (data.targetImageWidth - data.width) {
+				return true;
+			}
+		}
+		if (data.targetImageHeight) {
+			if (data.targetImageHeight - data.height) {
+				return true;
+			}
+		}
+		if (data.negativeOriginalImageWidth) {
+			if (data.negativeOriginalImageWidth - data.width) {
+				return true;
+			}
+		}
+		if (data.negativeOriginalImageHeight) {
+			if (data.negativeOriginalImageHeight - data.height) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	export function parse(data: string): DTCLIParams {
 		try {
 			return JSON.parse(data);
 		} catch {
@@ -208,228 +237,126 @@ namespace DTCLIAdapter {
 		}
 	}
 
-	export async function generate(data: DTSImageGenParams, outputPath: string, signal: AbortSignal, onProgress?: ProgressHandler): Promise<string[]> {
-		const tool = data.APITool ?? "draw-things-cli";
+	export async function generate(data: DTCLIParams, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
+		const tool = data.APIHost ?? "draw-things-cli";
 		const config = { ...data };
-		delete config.APITool;
-		delete config.modelsFolder;
+		delete config.APIHost;
 		delete config.inputMode;
 		delete config.inputImage;
+		delete config.modelsFolder;
 		delete config.prompt;
 		delete config.negativePrompt;
-		const configJson = JSON.stringify(config);
+
 		const args = [
 			"generate",
-			"--config-json", configJson,
-			"-p", data.prompt ?? "",
-			"--output", outputPath,
+			"--config-json", JSON.stringify(config),
+			"--models-dir", data.modelsFolder ?? "",
 			"--model", data.model ?? "",
-			"--models-dir", data.modelsFolder ?? ""
+			"--prompt", data.prompt ?? "",
+			"--output", outputPath
 		];
-		let inputPath: string = null;
-		if (data.inputImage) {
-			if (data.inputMode == "path") {
-				inputPath = data.inputImage;
-			} else {
-				inputPath = `${outputPath}.input.png`;
-				await NodeUtil.writeFile(inputPath, Buffer.from(data.inputImage, "base64"));
-			}
-			args.push("--image", inputPath);
-		}
+
 		if (data.negativePrompt) {
 			args.push("--negative-prompt", data.negativePrompt);
 		}
+
+		if (data.inputImage) {
+			if (data.inputMode == "raw") {
+				await NodeUtil.writeFile(`${outputPath}.input.png`, Buffer.from(data.inputImage, "base64"));
+				args.push("--image", `${outputPath}.input.png`);
+			} else {
+				args.push("--image", data.inputImage);
+			}
+		}
+
 		try {
-			return await spawn(tool, args, outputPath, signal, onProgress);
+			return await spawn(tool, args, outputPath, onProgress, signal);
 		} finally {
-			if (inputPath && data.inputMode == "raw") {
+			if (data.inputImage && data.inputMode == "raw") {
 				try {
-					await NodeUtil.remove(inputPath);
+					await NodeUtil.remove(`${outputPath}.input.png`);
 				} catch {
-					// the temporary input may already be gone
+					console.warn(`input image removed while generating`);
 				}
 			}
 		}
 	}
 
-	function spawn(tool: string, args: string[], outputPath: string, signal?: AbortSignal, onProgress?: ProgressHandler): Promise<string[]> {
-		const directory = NodeUtil.path.dirname(outputPath);
-		const before = new Set<string>();
-		try {
-			for (const name of NodeUtil.fs.readdirSync(directory)) {
-				before.add(name);
-			}
-		} catch {
-			// the output directory may not exist yet
-		}
-		const child = NodeUtil.process.spawn(tool, args);
-		return new Promise((resolve, reject) => {
-			let stderr = "";
-			let progressText = "";
-			const collectProgress = (text: string) => {
-				if (!onProgress) {
-					return;
-				}
-				progressText += text;
-				if (progressText.length > 4096) {
-					progressText = progressText.slice(-4096);
-				}
-				const percentage = parseProgress(progressText);
-				if (percentage != null) {
+	async function spawn(tool: string, args: string[], outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
+		const outCallback = (text: string) => {
+			if (onProgress) {
+				const percentage = parseProgress(text);
+				if (percentage) {
 					onProgress(percentage);
 				}
-			};
-			const abortCallback = () => child.kill();
-			if (signal) {
-				signal.addEventListener("abort", abortCallback);
 			}
-			child.stdout.on("data", data => {
-				const str = data.toString();
-				process.stdout.write(str);
-				collectProgress(str);
-			});
-			child.stderr.on("data", data => {
-				const str = data.toString();
-				stderr += str;
-				process.stderr.write(str);
-				collectProgress(str);
-			});
-			child.on("close", code => {
-				if (signal) {
-					signal.removeEventListener("abort", abortCallback);
-				}
-				if (signal && signal.aborted) {
-					reject(new Error("Generation aborted"));
-				} else if (code != 0) {
-					console.error(`draw-things-cli failed with code ${code}`);
-					reject(new Error(`draw-things-cli failed: ${stderr}`));
-				} else {
-					const paths = collectOutputPaths(outputPath, before);
-					if (paths.length == 0) {
-						reject(new Error(`Output file not found: ${outputPath}`));
-						return;
-					}
-					try {
-						const images = paths.map(path => NodeUtil.fs.readFileSync(path).toString("base64"));
-						for (const path of paths) {
-							if (path != outputPath) {
-								try {
-									NodeUtil.fs.rmSync(path);
-								} catch {
-									// the extra output may already be gone
-								}
-							}
-						}
-						resolve(images);
-					} catch (error) {
-						reject(new Error(`Failed to read output image: ${error}`));
-					}
-				}
-			});
-			child.on("error", error => {
-				if (signal) {
-					signal.removeEventListener("abort", abortCallback);
-				}
-				console.error("Failed to spawn draw-things-cli:", error);
-				reject(error);
-			});
-		});
-	}
-
-	// The CLI writes batch outputs beside the requested path. New image files in
-	// the directory are the batch, with the requested path first when present.
-	function collectOutputPaths(outputPath: string, before: Set<string>): string[] {
-		const directory = NodeUtil.path.dirname(outputPath);
-		const base = NodeUtil.path.basename(outputPath);
-		let names: string[] = [];
+		};
+		const code = await NodeUtil.streamProcess(tool, args, "", outCallback, outCallback, signal);
+		if (code) {
+			console.warn(`draw-things-cli failed with code ${code}`);
+		}
 		try {
-			names = NodeUtil.fs.readdirSync(directory);
-		} catch {
-			names = [];
-		}
-		const result: string[] = [];
-		let baseFound = false;
-		for (const name of names) {
-			if (before.has(name)) {
-				continue;
-			}
-			if (name == base) {
-				baseFound = true;
-				continue;
-			}
-			if (name.endsWith(".input.png")) {
-				continue;
-			}
-			if (/\.(png|jpe?g|webp)$/i.test(name) == false) {
-				continue;
-			}
-			result.push(name);
-		}
-		result.sort();
-		if (baseFound) {
-			result.unshift(base);
-		} else if (result.length == 0 && NodeUtil.fs.existsSync(outputPath)) {
-			result.push(base);
-		}
-		return result.map(name => NodeUtil.getPath(directory, name));
-	}
-
-	// The last percentage or step fraction in the recent output, as 0 to 100.
-	function parseProgress(text: string): number {
-		let percentage: number = null;
-		let match: RegExpExecArray;
-		const percentPattern = /(\d+(?:\.\d+)?)\s*%/g;
-		while (match = percentPattern.exec(text)) {
-			percentage = parseFloat(match[1]);
-		}
-		if (percentage == null) {
-			const stepPattern = /(\d+)\s*\/\s*(\d+)/g;
-			while (match = stepPattern.exec(text)) {
-				const value = parseInt(match[1]);
-				const total = parseInt(match[2]);
-				if (total && value <= total) {
-					percentage = value / total * 100;
-				}
-			}
-		}
-		if (percentage == null) {
+			const data = await NodeUtil.readFile(outputPath);
+			return data.toString("base64");
+		} catch (error) {
+			// TODO: Unify error logging.
+			console.warn(`error reading draw-things-cli output`);
+			console.warn(error);
 			return null;
 		}
-		return Math.max(0, Math.min(100, percentage));
 	}
 
-	function convertLoRATo(param: ImageGenLoRA): DTSImageGenLoRA {
-		return { file: param.file, weight: param.weight };
+	function parseProgress(text: string): string {
+		let match = text.match(/(\d+(?:\.\d+)?)\s?%/);
+		if (match) {
+			return `${Math.floor(parseFloat(match[1]))} %`;
+		}
+		match = text.match(/(\d+)\s?\/\s?(\d+)/);
+		if (match) {
+			return `${match[1]} / ${match[2]}`;
+		}
+		match = text.match(/(\d+)\s?steps/);
+		if (match) {
+			return `${match[1]} steps`;
+		}
+		return null;
 	}
 
-	function convertLoRAFrom(param: DTSImageGenLoRA): ImageGenLoRA {
-		return { file: param.file, weight: param.weight };
-	}
-
-	function convertControlTo(param: ImageGenControl): DTSImageGenControl {
+	function convertLoRATo(param: ImageGenLoRA): DTCLILoRA {
 		return {
 			file: param.file,
-			weight: param.weight,
-			controlImportance: param.priority ?? "balanced",
-			guidanceStart: param.start ?? 0,
-			guidanceEnd: param.end ?? 1,
-			noPrompt: false,
-			downSamplingRate: 1,
-			globalAveragePooling: false,
-			inputOverride: param.inputOverride ?? "",
-			targetBlocks: param.targetBlocks ?? []
+			weight: param.weight
 		};
 	}
 
-	function convertControlFrom(param: DTSImageGenControl): ImageGenControl {
+	function convertLoRAFrom(param: DTCLILoRA): ImageGenLoRA {
+		return {
+			file: param.file,
+			weight: param.weight
+		};
+	}
+
+	function convertControlTo(param: ImageGenControl): DTCLIControl {
 		return {
 			file: param.file,
 			weight: param.weight,
-			priority: param.controlImportance,
+			guidanceStart: param.start ?? 0,
+			guidanceEnd: param.end ?? 1,
+			controlImportance: "balanced",
+			inputOverride: "",
+			noPrompt: false,
+			globalAveragePooling: false,
+			downSamplingRate: 1,
+			targetBlocks: []
+		};
+	}
+
+	function convertControlFrom(param: DTCLIControl): ImageGenControl {
+		return {
+			file: param.file,
+			weight: param.weight,
 			start: param.guidanceStart,
-			end: param.guidanceEnd,
-			inputOverride: param.inputOverride,
-			targetBlocks: param.targetBlocks
+			end: param.guidanceEnd
 		};
 	}
 }

@@ -1,6 +1,10 @@
 /// <reference path="../../Adapter/TTSService.ts" />
 /// <reference path="../../Adapter/SpeechText.ts" />
 
+interface TTSSettings extends TTSParams {
+	enabled: boolean;
+}
+
 interface SpeechItem {
 	text: string;
 	settings: TTSSettings;
@@ -23,6 +27,15 @@ namespace SpeechUtil {
 	const maxSpeechLength = 500;
 
 	const streams: Dict<SpeechStream> = {};
+
+	export const defaultSettings: TTSSettings = {
+		enabled: true,
+		APIType: "ollama",
+		APIHost: "http://localhost:11434/v1/audio/speech",
+		APIKey: "ollama",
+		model: "phonon:40m-en",
+		voice: "Zoey"
+	};
 
 	// The audio element points here, so the response stays open and is fed per sentence.
 	export function open(chatID: string, settings: TTSSettings, response: any): void {
@@ -57,9 +70,6 @@ namespace SpeechUtil {
 			return;
 		}
 		stream.settings = settings;
-		if (settings.enabled == false) {
-			abort(chatID);
-		}
 	}
 
 	// Text arrives in arbitrary chunks. A paragraph is the speaking unit, and a
@@ -222,6 +232,9 @@ namespace SpeechUtil {
 	}
 
 	async function speak(stream: SpeechStream, item: SpeechItem): Promise<void> {
+		if (stream.settings.enabled == false) {
+			return;
+		}
 		try {
 			let count = 0;
 			await TTSService.synthesizePCM(item.settings, item.text, (data: Uint8Array) => {

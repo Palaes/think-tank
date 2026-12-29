@@ -1,86 +1,84 @@
 /// <reference path="../Common/NodeUtil.ts" />
 /// <reference path="./ImageGenAdapter.ts" />
 
-interface DTHImageGenLoRA {
-	file: string;
-	weight: number;
-}
-
-interface DTHImageGenControl {
-	file: string;
-	weight: number;
-	control_importance?: string;
-	guidance_start?: number;
-	guidance_end?: number;
-	input_override?: string;
-	target_blocks?: any;
-	no_prompt?: boolean;
-	down_sampling_rate?: number;
-	global_average_pooling?: boolean;
-}
-
-interface DTHImageGenParams {
-	APIHost?: string;
-	inputMode?: ImageInputMode;
-	inputImage?: string;
-	prompt?: string;
-	negative_prompt?: string;
-	seed?: number;
-	seed_mode?: string;
-	batch_count?: number;
-	model?: string;
-	refiner_model?: string;
-	refiner_start?: number;
-	loras?: DTHImageGenLoRA[];
-	controls?: DTHImageGenControl[];
-	sampler?: string;
-	steps?: number;
-	guidance_scale?: number;
-	shift?: number;
-	stochastic_sampling_gamma?: number;
-	strength?: number;
-	width?: number;
-	height?: number;
-	hires_fix?: boolean;
-	hires_fix_width?: number;
-	hires_fix_height?: number;
-	hires_fix_strength?: number;
-	tiled_decoding?: boolean;
-	decoding_tile_width?: number;
-	decoding_tile_height?: number;
-	decoding_tile_overlap?: number;
-	tiled_diffusion?: boolean;
-	diffusion_tile_width?: number;
-	diffusion_tile_height?: number;
-	diffusion_tile_overlap?: number;
-	original_width?: number;
-	original_height?: number;
-	target_width?: number;
-	target_height?: number;
-	negative_original_width?: number;
-	negative_original_height?: number;
-	init_images?: string[];
-}
-
 namespace DTHTTPAdapter {
-	const generationEndpoint = "/sdapi/v1/txt2img";
+	interface DTHTTPLoRA {
+		file: string;
+		weight: number;
+	}
+
+	interface DTHTTPControl {
+		file: string;
+		weight: number;
+		control_importance?: string;
+		guidance_start?: number;
+		guidance_end?: number;
+		input_override?: string;
+		target_blocks?: any;
+		no_prompt?: boolean;
+		down_sampling_rate?: number;
+		global_average_pooling?: boolean;
+	}
+
+	interface DTHTTPParams {
+		APIHost?: string;
+		inputMode?: ImageInputMode;
+		inputImage?: string;
+		prompt?: string;
+		negative_prompt?: string;
+		seed?: number;
+		seed_mode?: string;
+		model?: string;
+		refiner_model?: string;
+		refiner_start?: number;
+		loras?: DTHTTPLoRA[];
+		controls?: DTHTTPControl[];
+		sampler?: string;
+		steps?: number;
+		guidance_scale?: number;
+		shift?: number;
+		stochastic_sampling_gamma?: number;
+		strength?: number;
+		width?: number;
+		height?: number;
+		hires_fix?: boolean;
+		hires_fix_width?: number;
+		hires_fix_height?: number;
+		hires_fix_strength?: number;
+		tiled_decoding?: boolean;
+		decoding_tile_width?: number;
+		decoding_tile_height?: number;
+		decoding_tile_overlap?: number;
+		tiled_diffusion?: boolean;
+		diffusion_tile_width?: number;
+		diffusion_tile_height?: number;
+		diffusion_tile_overlap?: number;
+		original_width?: number;
+		original_height?: number;
+		target_width?: number;
+		target_height?: number;
+		negative_original_width?: number;
+		negative_original_height?: number;
+		init_images?: string[];
+	}
+
+	const txt2imgEndpoint = "/sdapi/v1/txt2img";
 	const img2imgEndpoint = "/sdapi/v1/img2img";
 
-	export function convertTo(params: ImageGenParams): DTHImageGenParams {
-		const result: DTHImageGenParams = {
+	export function convertTo(params: ImageGenParams): DTHTTPParams {
+		const result: DTHTTPParams = {
 			APIHost: params.APIHost,
 			inputMode: params.inputMode,
 			inputImage: params.inputImage,
 			prompt: params.positivePrompt,
 			negative_prompt: params.negativePrompt,
-			batch_count: params.batchCount,
 			seed: params.seed,
 			seed_mode: params.seedMode,
 			model: params.model,
 			refiner_model: params.refinerModel,
 			refiner_start: params.refinerStart,
-			loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
-			controls: params.controls.filter(control => control.file).map(convertControlTo),
+			loras: params.loras.map(convertLoRATo),
+			controls: params.controls.map(convertControlTo),
 			sampler: params.sampler,
 			steps: params.steps,
 			guidance_scale: params.cfg,
@@ -119,23 +117,22 @@ namespace DTHTTPAdapter {
 		return result;
 	}
 
-	export function convertFrom(data: DTHImageGenParams): ImageGenParams {
+	export function convertFrom(data: DTHTTPParams): ImageGenParams {
 		const result: ImageGenParams = {
-			APIType: "",
-			APIHost: data.APIHost ?? "",
-			APITool: "",
-			inputMode: data.inputMode ?? "path",
+			APIType: null,
+			APIHost: null,
+			APIKey: null,
+			inputMode: data.inputMode ?? null,
 			inputImage: data.inputImage ?? null,
 			positivePrompt: data.prompt ?? "",
 			negativePrompt: data.negative_prompt ?? "",
-			batchCount: data.batch_count,
 			seed: data.seed,
 			seedMode: data.seed_mode,
 			model: data.model,
 			refinerModel: data.refiner_model,
 			refinerStart: data.refiner_start,
-			loras: (data.loras ?? []).filter(lora => lora.file).map(convertLoRAFrom),
-			controls: (data.controls ?? []).filter(control => control.file).map(convertControlFrom),
+			loras: data.loras ? data.loras.map(convertLoRAFrom) : [],
+			controls: data.controls ? data.controls.map(convertControlFrom) : [],
 			sampler: data.sampler,
 			steps: data.steps,
 			cfg: data.guidance_scale,
@@ -146,7 +143,7 @@ namespace DTHTTPAdapter {
 			tiled: data.tiled_diffusion ?? false,
 			tileSize: data.diffusion_tile_width,
 			tileOverlap: data.diffusion_tile_overlap,
-			customSizeEmbed: data.original_width != null
+			customSizeEmbed: checkSizes(data)
 		};
 		if (data.hires_fix) {
 			result.hiRes = true;
@@ -170,7 +167,41 @@ namespace DTHTTPAdapter {
 		return result;
 	}
 
-	export function parse(data: string): DTHImageGenParams {
+	function checkSizes(data: DTHTTPParams): boolean {
+		if (data.original_width) {
+			if (data.original_width - data.width) {
+				return true;
+			}
+		}
+		if (data.original_height) {
+			if (data.original_height - data.height) {
+				return true;
+			}
+		}
+		if (data.target_width) {
+			if (data.target_width - data.width) {
+				return true;
+			}
+		}
+		if (data.target_height) {
+			if (data.target_height - data.height) {
+				return true;
+			}
+		}
+		if (data.negative_original_width) {
+			if (data.negative_original_width - data.width) {
+				return true;
+			}
+		}
+		if (data.negative_original_height) {
+			if (data.negative_original_height - data.height) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	export function parse(data: string): DTHTTPParams {
 		try {
 			return JSON.parse(data);
 		} catch {
@@ -178,82 +209,74 @@ namespace DTHTTPAdapter {
 		}
 	}
 
-	export async function generate(data: DTHImageGenParams, outputPath: string, signal: AbortSignal): Promise<string[]> {
+	export async function generate(data: DTHTTPParams, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		const config = { ...data };
 		delete config.APIHost;
 		delete config.inputMode;
 		delete config.inputImage;
+		let endpoint = txt2imgEndpoint;
 		if (data.inputImage) {
-			config.init_images = [ readInputImage(data) ];
-			const response = await forward(data.APIHost, img2imgEndpoint, "POST", JSON.stringify(config), signal);
-			return response.images ?? [];
+			if (data.inputMode == "path") {
+				const buffer = await NodeUtil.readFile(data.inputImage);
+				config.init_images = [ buffer.toString("base64") ];
+			} else {
+				config.init_images = [ data.inputImage ];
+			}
+			endpoint = img2imgEndpoint;
 		}
-		const response = await forward(data.APIHost, generationEndpoint, "POST", JSON.stringify(config), signal);
-		return response.images ?? [];
-	}
-
-	function readInputImage(data: DTHImageGenParams): string {
-		if (data.inputMode == "path") {
-			const buffer = NodeUtil.fs.readFileSync(data.inputImage);
-			return buffer.toString("base64");
+		const body = JSON.stringify(config);
+		const response = await forward(data.APIHost, endpoint, body, signal);
+		if (response) {
+			if (response.images) {
+				if (response.images.length) {
+					return response.images[0];
+				}
+			}
 		}
-		return data.inputImage;
+		console.warn("Draw Things API returned no images");
+		return null;
 	}
 
-	function convertLoRATo(param: ImageGenLoRA): DTHImageGenLoRA {
-		return { file: param.file, weight: param.weight };
-	}
-
-	function convertLoRAFrom(param: DTHImageGenLoRA): ImageGenLoRA {
-		return { file: param.file, weight: param.weight };
-	}
-
-	function convertControlTo(param: ImageGenControl): DTHImageGenControl {
-		return {
-			file: param.file,
-			weight: param.weight,
-			control_importance: param.priority ?? "balanced",
-			guidance_start: param.start ?? 0,
-			guidance_end: param.end ?? 1,
-			input_override: param.inputOverride ?? "",
-			target_blocks: param.targetBlocks ?? [],
-			no_prompt: false,
-			down_sampling_rate: 1,
-			global_average_pooling: false
-		};
-	}
-
-	function convertControlFrom(param: DTHImageGenControl): ImageGenControl {
-		return {
-			file: param.file,
-			weight: param.weight,
-			priority: param.control_importance,
-			start: param.guidance_start,
-			end: param.guidance_end,
-			inputOverride: param.input_override,
-			targetBlocks: param.target_blocks
-		};
-	}
-
-	async function forward(APIHost: string, endpoint: string, method: string, body?: string, signal?: AbortSignal): Promise<any> {
-		const url = `${APIHost}${endpoint}`;
-		const response = await fetch(url, {
-			method,
-			headers: body ? { "Content-Type": "application/json" } : {},
-			body,
-			signal
-		});
-		if (response.ok == false) {
-			const errorText = await response.text();
-			console.error(`Draw Things API error ${response.status}:`, errorText);
-			throw new Error(`Draw Things API returned ${response.status}: ${errorText.substring(0, 500)}`);
-		}
+	async function forward(APIHost: string, endpoint: string, body: string, signal?: AbortSignal): Promise<any> {
+		const response = await fetch(`${APIHost}${endpoint}`, { method: "POST", headers: CTJSON, body, signal });
 		const text = await response.text();
 		try {
 			return JSON.parse(text);
-		} catch (error) {
-			console.error("Failed to parse response:", text.substring(0, 500));
-			throw error;
+		} catch {
+			console.warn("unable to parse Draw Things API response");
+			return null;
 		}
+	}
+
+	function convertLoRATo(param: ImageGenLoRA): DTHTTPLoRA {
+		return { file: param.file, weight: param.weight };
+	}
+
+	function convertLoRAFrom(param: DTHTTPLoRA): ImageGenLoRA {
+		return { file: param.file, weight: param.weight };
+	}
+
+	function convertControlTo(param: ImageGenControl): DTHTTPControl {
+		return {
+			file: param.file,
+			weight: param.weight,
+			guidance_start: param.start ?? 0,
+			guidance_end: param.end ?? 1,
+			control_importance: "balanced",
+			input_override: "",
+			no_prompt: false,
+			global_average_pooling: false,
+			down_sampling_rate: 1,
+			target_blocks: []
+		};
+	}
+
+	function convertControlFrom(param: DTHTTPControl): ImageGenControl {
+		return {
+			file: param.file,
+			weight: param.weight,
+			start: param.guidance_start,
+			end: param.guidance_end
+		};
 	}
 }

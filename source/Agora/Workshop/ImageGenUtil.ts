@@ -80,11 +80,10 @@ namespace ImageGenUtil {
 		const height = parseInt(values.height) || imageGenerateDefaults.height;
 		const outputPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `image-generate-${Date.now()}-${Math.floor(Math.random() * 100000)}.png`);
 		params.handler.streamInfo("Generating image:");
-		let images: string[];
+		let image: string;
 		try {
-			images = await ImageGenService.generate({
+			image = await ImageGenService.generate({
 				...ImageGenService.defaults,
-				APITool: "draw-things-cli",
 				modelsFolder: drawThingsModels,
 				positivePrompt: prompt,
 				model,
@@ -99,13 +98,13 @@ namespace ImageGenUtil {
 			}, outputPath);
 		} catch (error) {
 			console.warn(error);
-			images = [];
+			image = null;
 		}
 		await removeTemporaryImage(outputPath);
-		if (images.length == 0) {
+		if (image == null) {
 			return reportEntry("image-generate", "generation failed");
 		}
-		return catalogImage(images[0], prompt);
+		return catalogImage(image, prompt);
 	}
 
 	export async function prismsGenerateAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {

@@ -30,7 +30,7 @@ namespace ReplicateAdapter {
 			width: params.width,
 			height: params.height,
 			seed: params.seed,
-			num_outputs: params.batchCount,
+			num_outputs: 1,
 			num_inference_steps: params.steps,
 			guidance_scale: params.cfg
 		};
@@ -51,13 +51,11 @@ namespace ReplicateAdapter {
 			APIType: "",
 			APIHost: data.APIHost ?? "",
 			APIKey: data.APIKey ?? "",
-			APITool: "",
 			positivePrompt: input.prompt ?? "",
 			negativePrompt: input.negative_prompt ?? "",
 			width: input.width,
 			height: input.height,
 			seed: input.seed,
-			batchCount: input.num_outputs,
 			steps: input.num_inference_steps,
 			cfg: input.guidance_scale,
 			model: data.model
@@ -72,7 +70,7 @@ namespace ReplicateAdapter {
 		}
 	}
 
-	export async function generate(data: ReplicateImageGenParams, outputPath: string, signal: AbortSignal): Promise<string[]> {
+	export async function generate(data: ReplicateImageGenParams, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		if (!data.APIKey) {
 			throw new Error("Replicate API key is missing");
 		}
@@ -89,14 +87,14 @@ namespace ReplicateAdapter {
 			throw new Error("Replicate returned no images");
 		}
 		await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
-		return images;
+		return images[0];
 	}
 
 	export async function listModels(params: ImageSRParams): Promise<string[]> {
 		return [ defaultUpscaleModel, "jingyunliang/swinir" ];
 	}
 
-	export async function upscale(params: ImageSRParams, inputPath: string, outputPath: string, onProgress?: ProgressHandler): Promise<string> {
+	export async function upscale(params: ImageSRParams, inputPath: string, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		if (!params.APIKey) {
 			throw new Error("Replicate API key is missing");
 		}
@@ -104,17 +102,14 @@ namespace ReplicateAdapter {
 		const model = params.model || defaultUpscaleModel;
 		const image = NodeUtil.fs.readFileSync(inputPath).toString("base64");
 		const input = { image: `data:${getMime(image)};base64,${image}` };
-		const prediction = await createPrediction(host, params.APIKey, model, input, null);
-		const output = await waitForPrediction(host, params.APIKey, prediction, null);
+		const prediction = await createPrediction(host, params.APIKey, model, input, signal);
+		const output = await waitForPrediction(host, params.APIKey, prediction, signal);
 		const urls = getOutputUrls(output);
 		if (urls.length == 0) {
 			throw new Error("Replicate returned no images");
 		}
-		const buffer = await downloadImage(urls[0], params.APIKey, null);
+		const buffer = await downloadImage(urls[0], params.APIKey, signal);
 		await NodeUtil.writeFile(outputPath, buffer);
-		if (onProgress) {
-			onProgress(100);
-		}
 		return buffer.toString("base64");
 	}
 

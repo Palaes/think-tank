@@ -49,7 +49,7 @@ namespace MistralAdapter {
 		return { thinking: "", content: "" };
 	}
 
-	export function createSpeechRequestBody(params: TTSSettings, input: string, format: string): any {
+	export function createSpeechRequestBody(params: TTSParams, input: string, format: string): any {
 		return {
 			model: params.model,
 			input: "[pause][pace=steady][emotion=calm]" + input,
@@ -59,7 +59,7 @@ namespace MistralAdapter {
 		};
 	}
 
-	export async function processSpeechResponse(params: TTSSettings, format: string, response: any, sink: (data: Uint8Array) => void): Promise<void> {
+	export async function processSpeechResponse(params: TTSParams, format: string, response: any, sink: ByteCallback): Promise<void> {
 		const data = await response.json();
 		if (data.audio_data == null) {
 			throw new Error("Mistral speech response has no audio_data");
@@ -70,6 +70,10 @@ namespace MistralAdapter {
 		} else {
 			sink(audio);
 		}
+	}
+
+	export function synthesize(params: TTSParams, input: string, format: string, sink: ByteCallback, signal?: AbortSignal): Promise<void> {
+		return TTSUtil.synthesize(MistralAdapter, params, input, format, sink, signal);
 	}
 
 	function float32ToInt16(buffer: any): Uint8Array {

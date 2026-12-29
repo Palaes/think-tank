@@ -828,86 +828,43 @@ var FetchUtil;
     }
     FetchUtil.fetchByLine = fetchByLine;
 })(FetchUtil || (FetchUtil = {}));
-var TextUtil;
-(function (TextUtil) {
-    async function* trimChunks(stream) {
-        for await (let chunk of stream) {
-            chunk = chunk.trim();
-            if (chunk) {
-                yield chunk;
+var TTSUtil;
+(function (TTSUtil) {
+    function createSpeechRequestBody(params, input, format) {
+        throw new Error(`${params.APIType} TTS adapter has no request builder`);
+    }
+    TTSUtil.createSpeechRequestBody = createSpeechRequestBody;
+    async function processSpeechResponse(params, format, response, sink) {
+        if (response.body) {
+            for await (const chunk of StreamUtil.asIterable(response.body)) {
+                sink(chunk);
             }
         }
     }
-    TextUtil.trimChunks = trimChunks;
-    async function* cleanChunks(stream) {
-        for await (let chunk of stream) {
-            yield normalizeTypography(chunk);
+    TTSUtil.processSpeechResponse = processSpeechResponse;
+    async function synthesize(adapter, params, input, format, sink, signal) {
+        const response = await requestSpeech(adapter, params, input, format, signal);
+        if (response.ok == false) {
+            const error = new Error(await response.text());
+            error.status = response.status;
+            throw error;
         }
+        await adapter.processSpeechResponse(params, format, response, sink);
     }
-    TextUtil.cleanChunks = cleanChunks;
-    ;
-    function shortifyLineNicely(value, sizeLimit) {
-        if (value.length > sizeLimit) {
-            return value
-                .substring(0, sizeLimit)
-                .split(/\s+/)
-                .slice(0, -1)
-                .join(" ")
-                .concat("...");
+    TTSUtil.synthesize = synthesize;
+    function requestSpeech(adapter, params, input, format, signal) {
+        const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
+        const request = {
+            method: "POST",
+            headers,
+            body: JSON.stringify(adapter.createSpeechRequestBody(params, input, format))
+        };
+        if (signal) {
+            request.signal = signal;
         }
-        return value
-            .split(/\s+/)
-            .join(" ");
+        return fetch(params.APIHost, request);
     }
-    TextUtil.shortifyLineNicely = shortifyLineNicely;
-    function shortifyTextNicely(value, countLimit, sizeLimit) {
-        const lines = value
-            .split(/\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-        if (lines.length > countLimit) {
-            lines.splice(countLimit - 1, lines.length - countLimit, "...");
-        }
-        return lines
-            .map(line => shortifyLineNicely(line, sizeLimit))
-            .filter(Boolean)
-            .join("\n");
-    }
-    TextUtil.shortifyTextNicely = shortifyTextNicely;
-    function normalizeLineEndings(input) {
-        return input.replace(/\r\n?/g, "\n");
-    }
-    TextUtil.normalizeLineEndings = normalizeLineEndings;
-    function normalizeBlankLines(input) {
-        return input
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n\n\n+/g, "\n\n")
-            .trim();
-    }
-    TextUtil.normalizeBlankLines = normalizeBlankLines;
-    function normalizeTypography(input) {
-        return input
-            .replace(/[‘’‚‛‹›]/g, "'")
-            .replace(/[“”„‟«»]/g, '"')
-            .replace(/…/g, "...")
-            .replace(/—/g, "–")
-            .replace(/‑/g, "-");
-    }
-    TextUtil.normalizeTypography = normalizeTypography;
-    function normalizeAll(input) {
-        return input
-            .replace(/\r\n?/g, "\n")
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n\n\n+/g, "\n\n")
-            .replace(/[‘’‚‛‹›]/g, "'")
-            .replace(/[“”„‟«»]/g, '"')
-            .replace(/…/g, "...")
-            .replace(/—/g, "–")
-            .replace(/‑/g, "-")
-            .trim();
-    }
-    TextUtil.normalizeAll = normalizeAll;
-})(TextUtil || (TextUtil = {}));
+})(TTSUtil || (TTSUtil = {}));
 var ParseUtil;
 (function (ParseUtil) {
     function parseLineFields(input, output) {
@@ -1155,6 +1112,11 @@ var OllamaAdapter;
         };
     }
     OllamaAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    OllamaAdapter.processSpeechResponse = TTSUtil.processSpeechResponse;
+    function synthesize(params, input, format, sink, signal) {
+        return TTSUtil.synthesize(OllamaAdapter, params, input, format, sink, signal);
+    }
+    OllamaAdapter.synthesize = synthesize;
     function createDecisionRequestBody(params, request) {
         const questions = {};
         for (const key in request.fields) {
@@ -1394,6 +1356,10 @@ var MistralAdapter;
         }
     }
     MistralAdapter.processSpeechResponse = processSpeechResponse;
+    function synthesize(params, input, format, sink, signal) {
+        return TTSUtil.synthesize(MistralAdapter, params, input, format, sink, signal);
+    }
+    MistralAdapter.synthesize = synthesize;
     function float32ToInt16(buffer) {
         const count = Math.floor(buffer.length / 4);
         const result = Buffer.alloc(count * 2);
@@ -1513,6 +1479,11 @@ var DIAdapter;
         };
     }
     DIAdapter.createSpeechRequestBody = createSpeechRequestBody;
+    DIAdapter.processSpeechResponse = TTSUtil.processSpeechResponse;
+    function synthesize(params, input, format, sink, signal) {
+        return TTSUtil.synthesize(DIAdapter, params, input, format, sink, signal);
+    }
+    DIAdapter.synthesize = synthesize;
     function convertTo(params) {
         return {
             APIHost: params.APIHost,
@@ -1520,7 +1491,7 @@ var DIAdapter;
             prompt: params.positivePrompt,
             model: params.model,
             size: `${params.width ?? 1024}x${params.height ?? 1024}`,
-            n: params.batchCount ?? 1,
+            n: 1,
             response_format: "b64_json"
         };
     }
@@ -1530,10 +1501,8 @@ var DIAdapter;
             APIType: "",
             APIHost: data.APIHost ?? "",
             APIKey: data.APIKey ?? "",
-            APITool: "",
             positivePrompt: data.prompt ?? "",
-            model: data.model,
-            batchCount: data.n
+            model: data.model
         };
         if (data.size) {
             const parts = data.size.split("x");
@@ -1556,7 +1525,7 @@ var DIAdapter;
         }
     }
     DIAdapter.parse = parse;
-    async function generate(data, outputPath, signal) {
+    async function generate(data, outputPath, onProgress, signal) {
         if (!data.APIKey) {
             throw new Error("DeepInfra API key is missing");
         }
@@ -1595,7 +1564,7 @@ var DIAdapter;
             throw new Error("DeepInfra returned no images");
         }
         await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
-        return images;
+        return images[0];
     }
     DIAdapter.generate = generate;
     function extractContent(value) {

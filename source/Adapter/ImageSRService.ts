@@ -1,9 +1,11 @@
+/// <reference path="../Common/Globals.ts" />
+
 /// <reference path="./ImageSRAdapter.ts" />
 /// <reference path="./ESRGANAdapter.ts" />
 /// <reference path="./ReplicateAdapter.ts" />
 
 namespace ImageSRService {
-	const adapters = {
+	const adapters: Dict<ImageSRAdapter> = {
 		"default": ESRGANAdapter,
 		"resrgan": ESRGANAdapter,
 		"local": ESRGANAdapter,
@@ -12,10 +14,9 @@ namespace ImageSRService {
 
 	export const defaults: ImageSRParams = {
 		APIType: "default",
-		APIHost: null,
+		APIHost: "realesrgan-ncnn-vulkan",
 		APIKey: null,
-		APITool: "realesrgan-ncnn-vulkan",
-		modelsPath: null,
+		modelsFolder: null,
 		model: null
 	};
 
@@ -29,9 +30,9 @@ namespace ImageSRService {
 		return adapter.listModels(normalized);
 	}
 
-	export async function upscale(params: ImageSRParams, inputPath: string, outputPath: string, onProgress?: ProgressHandler): Promise<string> {
+	export async function upscale(params: ImageSRParams, inputPath: string, outputPath: string, onProgress?: StringCallback, signal?: AbortSignal): Promise<string> {
 		const normalized = normalize(params);
 		const adapter = adapters[normalized.APIType] ?? adapters["default"];
-		return adapter.upscale(normalized, inputPath, outputPath, onProgress);
+		return adapter.upscale(normalized, inputPath, outputPath, onProgress, signal);
 	}
 }

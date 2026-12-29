@@ -1419,7 +1419,11 @@ var UIUtil;
     }
     UIUtil.errorText = errorText;
     function runningText(seconds, percentage, taskData) {
-        return combineSingleLine(`${seconds.toFixed(0)} seconds – ${percentage.toFixed(0)} %\n${taskData.seed}`, firstLine(taskData.positivePrompt), firstLine(taskData.negativePrompt), "\n");
+        let header = `${seconds.toFixed(0)} seconds`;
+        if (percentage) {
+            header += ` – ${percentage}`;
+        }
+        return combineSingleLine(`${header}\n${taskData.seed}`, firstLine(taskData.positivePrompt), firstLine(taskData.negativePrompt), "\n");
     }
     UIUtil.runningText = runningText;
     function imageText(seconds, taskData) {
@@ -1969,7 +1973,7 @@ var TaskUtil;
         }
     }
     function progressOf(genData) {
-        return genData.progress || { seconds: 0, percentage: 0 };
+        return genData.progress || { seconds: 0, percentage: "" };
     }
 })(TaskUtil || (TaskUtil = {}));
 class GenTask {

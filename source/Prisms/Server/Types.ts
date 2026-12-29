@@ -47,7 +47,7 @@ interface TaskState {
 	ID: number;
 	status: ServerJobStatus;
 	seconds: number;
-	percentage: number;
+	percentage: string;
 	imageName?: string;
 	genTime?: number;
 }

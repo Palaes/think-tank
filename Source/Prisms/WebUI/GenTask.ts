@@ -482,7 +482,7 @@ namespace TaskUtil {
 	}
 
 	function progressOf(genData: GenData): TaskProgress {
-		return genData.progress || { seconds: 0, percentage: 0 };
+		return genData.progress || { seconds: 0, percentage: "" };
 	}
 }
 

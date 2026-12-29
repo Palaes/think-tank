@@ -5,6 +5,7 @@
 /// <reference path="../../Common/TextUtil.ts" />
 
 /// <reference path="../../Adapter/TTSService.ts" />
+/// <reference path="SpeechUtil.ts" />
 
 /// <reference path="LibraryUtil.ts" />
 
@@ -62,7 +63,7 @@ namespace ChatUtil {
 		generate: GenerateUtil.defaultSettings,
 		memory: MemoryUtil.defaultSettings,
 		actions: ActionsUtil.defaultSettings,
-		tts: TTSService.defaultSettings
+		tts: SpeechUtil.defaultSettings
 	};
 
 	const chatsPath = SettingsUtil.getLocation("/ThinkTank/Agora/Chats");
