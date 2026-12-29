@@ -1,3 +1,5 @@
+/// <reference path="./StreamUtil.ts" />
+
 declare const require: any;
 declare const process: any;
 declare const Buffer: any;
@@ -13,71 +15,39 @@ namespace NodeUtil {
 
 	export const fs = require("fs");
 
-	export function accessSync(path: string) {
-		return NodeUtil.fs.accessSync(path);
-	}
-
-	export function makeDirSync(path: string, options?: any) {
-		return NodeUtil.fs.mkdirSync(path, options);
-	}
-
-	export function readFileSync(path: string, encoding?: string) {
-		return NodeUtil.fs.readFileSync(path, encoding);
-	}
-
-	export function writeFileSync(path: string, content: string, encoding?: string) {
-		return NodeUtil.fs.writeFileSync(path, content, encoding);
-	}
-
-	export function readDirSync(path: string) {
-		return NodeUtil.fs.readdirSync(path);
-	}
-
-	export function copySync(source: string, destination: string, options?: any) {
-		return NodeUtil.fs.cpSync(source, destination, options);
-	}
-
-	export function renameSync(source: string, destination: string, options?: any) {
-		return NodeUtil.fs.renameSync(source, destination);
-	}
-
-	export function removeSync(path: string, options?: any) {
-		return NodeUtil.fs.rmSync(path, options);
-	}
-
-	export async function accessPromise(path: string) {
+	export async function access(path: string) {
 		return NodeUtil.fs.promises.access(path);
 	}
 
-	export async function makeDirPromise(path: string, options?: any) {
-		return NodeUtil.fs.promises.mkdir(path, options);
-	}
-
-	export async function readFilePromise(path: string, encoding?: string) {
-		return NodeUtil.fs.promises.readFile(path, encoding);
-	}
-
-	export async function writeFilePromise(path: string, content: any, encoding?: string) {
-		return NodeUtil.fs.promises.writeFile(path, content, encoding);
-	}
-
-	export async function appendFilePromise(path: string, content: string, encoding?: string) {
-		return NodeUtil.fs.promises.appendFile(path, content, encoding);
-	}
-
-	export async function readDirPromise(path: string) {
+	export async function readDir(path: string) {
 		return NodeUtil.fs.promises.readdir(path);
 	}
 
-	export async function copyPromise(source: string, destination: string, options?: any) {
+	export async function makeDir(path: string, options?: any) {
+		return NodeUtil.fs.promises.mkdir(path, options);
+	}
+
+	export async function readFile(path: string, encoding?: string) {
+		return NodeUtil.fs.promises.readFile(path, encoding);
+	}
+
+	export async function writeFile(path: string, content: any, encoding?: string) {
+		return NodeUtil.fs.promises.writeFile(path, content, encoding);
+	}
+
+	export async function appendFile(path: string, content: string, encoding?: string) {
+		return NodeUtil.fs.promises.appendFile(path, content, encoding);
+	}
+
+	export async function copy(source: string, destination: string, options?: any) {
 		return NodeUtil.fs.promises.cp(source, destination, options);
 	}
 
-	export async function renamePromise(source: string, destination: string, options?: any) {
+	export async function rename(source: string, destination: string) {
 		return NodeUtil.fs.promises.rename(source, destination);
 	}
 
-	export async function removePromise(path: string, options?: any) {
+	export async function remove(path: string, options?: any) {
 		return NodeUtil.fs.promises.rm(path, options);
 	}
 
@@ -87,42 +57,72 @@ namespace NodeUtil {
 
 	export const process = require("child_process");
 
-	export async function executeProcess(command: string, input: string, ...args: string[]): Promise<string> {
+	export async function executeProcess(command: string, args: string[], input: string): Promise<string> {
 		const child = NodeUtil.process.spawn(command, args);
-
-		return new Promise(resolve => {
-			let stdout = "";
-
-			child.stdout.on("data", data => {
-				stdout += data.toString();
-			});
-
-			child.stderr.on("data", data => {
-				console.warn(data.toString());
-			});
-
-			child.on("error", error => {
-				console.warn(`unable to spawn ${command}`);
-				console.warn(error);
-				resolve(null);
-			});
-
+		let result = "";
+		child.stdout.on("data", data => {
+			result += data.toString();
+		});
+		child.stderr.on("data", data => {
+			console.warn(data.toString());
+		});
+		child.stdin.on("error", error => {
+			// may close before write finishes
+		});
+		return new Promise<string>(resolve => {
 			child.on("close", code => {
 				if (code) {
 					console.warn(`${command} ended with code ${code}`);
 					resolve(null);
 				} else {
-					resolve(stdout);
+					resolve(result);
 				}
 			});
-
-			child.stdin.on("error", error => {
-				console.warn(`unable to write stdin to ${command}`);
+			child.on("error", error => {
 				console.warn(error);
 				resolve(null);
 			});
-
 			child.stdin.end(input);
 		});
+	}
+
+	export async function streamProcess(command: string, args: string[], input: string, outCallback?: StringCallback, errCallback?: StringCallback, signal?: AbortSignal): Promise<number> {
+		const child = NodeUtil.process.spawn(command, args);
+		const abortCallback = event => {
+			child.kill();
+		};
+		if (signal) {
+			signal.addEventListener("abort", abortCallback);
+		}
+		child.stdin.on("error", error => {
+			// may close before write finishes
+		});
+		const closed = new Promise<number>(resolve => {
+			child.on("close", code => {
+				resolve(code);
+			});
+			child.on("error", error => {
+				console.warn(error);
+				resolve(null);
+			});
+		});
+		try {
+			child.stdin.end(input);
+			if (outCallback) {
+				for await (const line of StreamUtil.byLine(child.stdout)) {
+					outCallback(line);
+				}
+			}
+			if (errCallback) {
+				for await (const line of StreamUtil.byLine(child.stderr)) {
+					errCallback(line);
+				}
+			}
+			return await closed;
+		} finally {
+			if (signal) {
+				signal.removeEventListener("abort", abortCallback);
+			}
+		}
 	}
 }

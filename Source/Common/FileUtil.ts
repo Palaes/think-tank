@@ -1,68 +1,37 @@
-/// <reference path="./NodeUtil.ts" />
 /// <reference path="./Globals.ts" />
+/// <reference path="./NodeUtil.ts" />
 
-class MLock {
-	public release = () => {};
+namespace FileUtil {
+	class Lock {
+		public release = () => {};
 
-	public promise = new Promise<void>(resolve => this.release = resolve);
-}
+		public promise = new Promise<void>(resolve => this.release = resolve);
+	}
 
-namespace Mutex {
 	const locks = {};
 
-	export async function lock(key: string): Promise<MLock> {
+	export async function lock(key: string): Promise<Lock> {
 		const prev = locks[key];
-		const lock = new MLock();
+		const lock = new Lock();
 		locks[key] = lock;
 		if (prev) {
 			await prev.promise;
 		}
 		return lock;
 	}
-}
 
-namespace FileUtil {
 	export async function exists(path: string): Promise<boolean> {
 		try {
-			await NodeUtil.accessPromise(path);
+			await NodeUtil.access(path);
 			return true;
 		} catch {
 			return false;
 		}
 	}
 
-	export async function lock(path: string): Promise<MLock> {
-		return Mutex.lock(path);
-	}
-
-	export function readTextSync(path: string): string {
-		try {
-			return NodeUtil.readFileSync(path, ENCODING);
-		} catch {
-			console.warn(`unable to read ${path}`);
-		}
-		return null;
-	}
-
-	export function readJSONSync(path: string): any {
-		return parseJSON(path, readTextSync(path));
-	}
-
-	export function writeTextSync(path: string, content: string): void {
-		try {
-			NodeUtil.writeFileSync(path, content, ENCODING);
-		} catch {
-			console.error(`unable to write ${path}`);
-		}
-	}
-
-	export function writeJSONSync(path: string, data: any): void {
-		writeTextSync(path, JSON.stringify(data, null, "\t"));
-	}
-
 	export async function readTextRAW(path: string): Promise<string> {
 		try {
-			return await NodeUtil.readFilePromise(path, ENCODING);
+			return await NodeUtil.readFile(path, ENCODING);
 		} catch {
 			console.warn(`unable to read ${path}`);
 		}
@@ -75,14 +44,14 @@ namespace FileUtil {
 
 	export async function writeTextRAW(path: string, content: string): Promise<void> {
 		try {
-			await NodeUtil.writeFilePromise(path, content, ENCODING);
+			return await NodeUtil.writeFile(path, content, ENCODING);
 		} catch {
 			console.error(`unable to write ${path}`);
 		}
 	}
 
 	export async function writeJSONRAW(path: string, data: any): Promise<void> {
-		await writeTextRAW(path, JSON.stringify(data, null, "\t"));
+		return writeTextRAW(path, JSON.stringify(data, null, "\t"));
 	}
 
 	export async function readTextLocked(path: string): Promise<string> {

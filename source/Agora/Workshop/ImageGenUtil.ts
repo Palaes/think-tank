@@ -125,7 +125,7 @@ namespace ImageGenUtil {
 		}
 		const baseURL = getPrismsBaseURL(params.image);
 		try {
-			const result = await fetchData(`${baseURL}/api/generate`, "POST", CTJSON, {
+			const result = await FetchUtil.fetchData(`${baseURL}/api/generate`, "POST", CTJSON, {
 				project,
 				taskData: { ...prismsGenerateDefaults },
 				combinedPrompt,
@@ -183,7 +183,7 @@ namespace ImageGenUtil {
 	}
 
 	async function readPrismsState(baseURL: string, project: string, ID: number): Promise<PrismsTaskState> {
-		const result = await fetchData(`${baseURL}/api/get-task-states`, "POST", CTJSON, { project, IDs: [ ID ]});
+		const result = await FetchUtil.fetchData(`${baseURL}/api/get-task-states`, "POST", CTJSON, { project, IDs: [ ID ]});
 		return result?.[0] ?? null;
 	}
 
@@ -241,7 +241,7 @@ namespace ImageGenUtil {
 		const description = entry.taskData?.prompt ?? "";
 		const imageEntry = await catalogImage(data, description);
 		const messageEntry: ContextEntry = { type: "message", time: Date.now(), role: "env", name: "prisms-generate", content: `image ${ID} done in ${project}` };
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const handler = new AgoraStreamer(`${chatID}.prisms`, null);
 			try {
@@ -259,7 +259,7 @@ namespace ImageGenUtil {
 	}
 
 	async function deliverPrismsMessage(chatID: string, content: string): Promise<void> {
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const handler = new AgoraStreamer(`${chatID}.prisms`, null);
 			try {
@@ -274,7 +274,7 @@ namespace ImageGenUtil {
 	}
 
 	async function readPrismsEntry(baseURL: string, project: string, ID: number): Promise<any> {
-		const history = await fetchData(`${baseURL}/api/get-history`, "POST", CTJSON, { project });
+		const history = await FetchUtil.fetchData(`${baseURL}/api/get-history`, "POST", CTJSON, { project });
 		for (const entry of history ?? []) {
 			if (entry.ID == ID) {
 				return entry;
@@ -308,7 +308,7 @@ namespace ImageGenUtil {
 
 	async function removeTemporaryImage(path: string): Promise<void> {
 		try {
-			await NodeUtil.removePromise(path, { force: true });
+			await NodeUtil.remove(path, { force: true });
 		} catch {
 			// the temporary image may already be gone
 		}

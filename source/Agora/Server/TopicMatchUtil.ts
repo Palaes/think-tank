@@ -112,7 +112,7 @@ namespace TopicMatchUtil {
 					return cachedData;
 				}
 			}
-			await NodeUtil.makeDirPromise(wordsPath, { recursive: true });
+			await NodeUtil.makeDir(wordsPath, { recursive: true });
 			const needSynonyms = await FileUtil.exists(synonymsPath) == false;
 			const needCommon = needSynonyms || await FileUtil.exists(commonWordsPath) == false;
 			const needAssociations = parameters.useAssociations && (needCommon || await FileUtil.exists(associationsPath) == false);
@@ -149,7 +149,7 @@ namespace TopicMatchUtil {
 	export async function rebuildAll(): Promise<void> {
 		const lock = await FileUtil.lock(wordsPath);
 		try {
-			await NodeUtil.makeDirPromise(wordsPath, { recursive: true });
+			await NodeUtil.makeDir(wordsPath, { recursive: true });
 			const source = await collectSource();
 			buildSynonymContent(source);
 			const data = SemanticMatchUtil.loadInitial(skipWordsPath, synonymsPath, parameters);
@@ -425,13 +425,30 @@ namespace TopicMatchUtil {
 
 	// Merges the per-language synonym groups, keeping the observed content only.
 	function buildSynonymContent(source: string): void {
-		const enText = FileUtil.readTextSync(synonymsEnPath);
-		const huText = FileUtil.readTextSync(synonymsHuPath);
+		const enText = readTextSync(synonymsEnPath);
+		const huText = readTextSync(synonymsHuPath);
 		if (enText == null && huText == null) {
 			console.warn(`topic words: synonyms-en.txt and synonyms-hu.txt are missing in ${wordsPath}`);
 		}
-		const skipText = FileUtil.readTextSync(skipWordsPath) ?? "";
+		const skipText = readTextSync(skipWordsPath) ?? "";
 		const content = SemanticMatchUtil.buildSynonymContent(skipText, enText ?? "", huText ?? "", source, parameters);
-		FileUtil.writeTextSync(synonymsPath, content);
+		writeTextSync(synonymsPath, content);
+	}
+
+	function readTextSync(path: string): string {
+		try {
+			return NodeUtil.fs.readFileSync(path, ENCODING);
+		} catch {
+			console.warn(`unable to read ${path}`);
+		}
+		return null;
+	}
+
+	function writeTextSync(path: string, content: string): void {
+		try {
+			NodeUtil.fs.writeFileSync(path, content, ENCODING);
+		} catch {
+			console.error(`unable to write ${path}`);
+		}
 	}
 }

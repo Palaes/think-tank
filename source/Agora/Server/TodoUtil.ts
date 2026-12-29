@@ -24,12 +24,12 @@ namespace TodoUtil {
 	}
 
 	export async function renameTodo(oldName: string, newName: string): Promise<string> {
-		await NodeUtil.renamePromise(NodeUtil.getPath(todoPath, oldName), NodeUtil.getPath(todoPath, newName));
+		await NodeUtil.rename(NodeUtil.getPath(todoPath, oldName), NodeUtil.getPath(todoPath, newName));
 		return newName;
 	}
 
 	export async function removeTodo(name: string): Promise<string> {
-		await NodeUtil.removePromise(NodeUtil.getPath(todoPath, name));
+		await NodeUtil.remove(NodeUtil.getPath(todoPath, name));
 		return name;
 	}
 

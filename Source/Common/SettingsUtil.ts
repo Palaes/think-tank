@@ -9,8 +9,17 @@ namespace SettingsUtil {
 
 	export function getLocation(local: string): string {
 		// TODO: Initialize data with most important paths if missing.
-		const locations = FileUtil.readJSONSync(configPath) ?? {};
+		const locations = readJSONSync(configPath) ?? {};
 		return resolveLocation(locations, local);
+	}
+
+	function readJSONSync(path: string): any {
+		try {
+			return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
+		} catch {
+			console.warn(`unable to read ${path}`);
+		}
+		return null;
 	}
 
 	function resolveLocation(locations: any, local: string): string {

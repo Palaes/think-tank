@@ -25,13 +25,13 @@ namespace ArkUtil {
 	const defaultSettings: ArkSettings = {};
 
 	export async function initialize(): Promise<void> {
-		await NodeUtil.makeDirPromise(arksPath, { recursive: true });
+		await NodeUtil.makeDir(arksPath, { recursive: true });
 		const arkList = await getArkNames();
 		if (arkList.length) {
 			return;
 		}
 		const arkFolder = NodeUtil.getPath(arksPath, "Nemo");
-		await NodeUtil.makeDirPromise(arkFolder, { recursive: true });
+		await NodeUtil.makeDir(arkFolder, { recursive: true });
 		const settingsPath = NodeUtil.getPath(arkFolder, "settings.json");
 		await SettingsUtil.edit(settingsPath, {}, {});
 	}
@@ -59,14 +59,14 @@ namespace ArkUtil {
 
 	export async function createArk(name: string): Promise<string> {
 		const arkFolder = NodeUtil.getPath(arksPath, name);
-		await NodeUtil.makeDirPromise(arkFolder, { recursive: true });
+		await NodeUtil.makeDir(arkFolder, { recursive: true });
 		const settingsPath = NodeUtil.getPath(arkFolder, "settings.json");
 		await SettingsUtil.edit(settingsPath, {}, {});
 		return name;
 	}
 
 	export async function removeArk(name: string): Promise<string> {
-		await NodeUtil.removePromise(NodeUtil.getPath(arksPath, name), { recursive: true });
+		await NodeUtil.remove(NodeUtil.getPath(arksPath, name), { recursive: true });
 		return name;
 	}
 }

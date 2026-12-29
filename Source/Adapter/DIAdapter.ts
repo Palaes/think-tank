@@ -153,7 +153,7 @@ namespace DIAdapter {
 		if (images.length == 0) {
 			throw new Error("DeepInfra returned no images");
 		}
-		await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+		await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
 		return images;
 	}
 

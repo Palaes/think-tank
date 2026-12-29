@@ -15,7 +15,7 @@ namespace WebService {
 		const adapter = adapters[params.APIType] ?? adapters["default"];
 		const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
 		const input = adapter.createSearchRequestBody(params, query);
-		const data = await fetchData(`${params.APIHost}/web_search`, "POST", headers, input);
+		const data = await FetchUtil.fetchData(`${params.APIHost}/web_search`, "POST", headers, input);
 		const results = adapter.processSearchResponseData(params, data);
 		return formatSearchResult(results, params.maxLength);
 	}
@@ -32,7 +32,7 @@ namespace WebService {
 		const adapter = adapters[params.APIType] ?? adapters["default"];
 		const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
 		const input = adapter.createFetchRequestBody(params, url);
-		const data = await fetchData(`${params.APIHost}/web_fetch`, "POST", headers, input);
+		const data = await FetchUtil.fetchData(`${params.APIHost}/web_fetch`, "POST", headers, input);
 		const results = adapter.processFetchResponseData(params, data);
 		return formatFetchResult(results, params.maxLength);
 	}

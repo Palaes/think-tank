@@ -38,7 +38,7 @@ namespace WebWorkshop {
 	}
 
 	export async function initialize(): Promise<void> {
-		await NodeUtil.makeDirPromise(rootPath, { recursive: true });
+		await NodeUtil.makeDir(rootPath, { recursive: true });
 		await ensureSettings();
 	}
 

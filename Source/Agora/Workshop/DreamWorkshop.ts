@@ -58,7 +58,7 @@ Dream from your memories:
 	}
 
 	export async function initialize(): Promise<void> {
-		await NodeUtil.makeDirPromise(DreamWorkshop.rootPath, { recursive: true });
+		await NodeUtil.makeDir(DreamWorkshop.rootPath, { recursive: true });
 		const existed = await FileUtil.exists(DreamWorkshop.settingsPath);
 		await SettingsUtil.ensure(DreamWorkshop.settingsPath, DreamWorkshop.defaultSettings);
 		if (existed == false) {
@@ -85,8 +85,9 @@ Dream from your memories:
 	export async function scheduleArk(arkName: string): Promise<void> {
 		const settings = await DreamWorkshop.resolveSettings(arkName);
 		const interval = settings.interval || DreamWorkshop.defaultSettings.interval;
-		const millis = DateUtil.durationMillis(interval) ?? 86400000;
-		const next = DateUtil.formatWhen({ time: Date.now() + millis, hasTime: true });
+		const delta = DateUtil.parseDelta(interval);
+		const millis = (delta && delta.months == 0 ? delta.days * 86400000 + delta.seconds * 1000 : null) ?? 86400000;
+		const next = DateUtil.toLocalWhen(Date.now() + millis, true);
 		await WorkshopUtil.scheduleAt(`dream-${arkName}`, next, "dream", { arkName }, interval);
 	}
 

@@ -100,318 +100,326 @@ var StreamUtil;
     }
     StreamUtil.process = process;
 })(StreamUtil || (StreamUtil = {}));
-;
-function checkAbort(handler) {
-    if (handler.controller) {
-        if (handler.checkAbort) {
-            if (handler.checkAbort()) {
-                handler.controller.abort();
+var FetchUtil;
+(function (FetchUtil) {
+    ;
+    function checkAbort(handler) {
+        if (handler.controller) {
+            if (handler.checkAbort) {
+                if (handler.checkAbort()) {
+                    handler.controller.abort();
+                }
             }
         }
     }
-}
-async function fetchText(url, method, headers, body) {
-    const request = { method };
-    if (headers) {
-        request.headers = headers;
+    FetchUtil.checkAbort = checkAbort;
+    async function fetchText(url, method, headers, body) {
+        const request = { method };
+        if (headers) {
+            request.headers = headers;
+        }
+        if (typeof body == "string") {
+            request.body = body;
+        }
+        else if (body) {
+            request.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, request);
+        if (response.body) {
+            return StreamUtil.decode(StreamUtil.asIterable(response.body));
+        }
+        return "";
     }
-    if (typeof body == "string") {
-        request.body = body;
+    FetchUtil.fetchText = fetchText;
+    async function fetchData(url, method, headers, body) {
+        return JSON.parse(await fetchText(url, method, headers, body));
     }
-    else if (body) {
-        request.body = JSON.stringify(body);
+    FetchUtil.fetchData = fetchData;
+    async function fetchByChunk(url, method, headers, body, handler) {
+        const request = { method };
+        if (handler.controller) {
+            request.signal = handler.controller.signal;
+        }
+        if (headers) {
+            request.headers = headers;
+        }
+        if (typeof body == "string") {
+            request.body = body;
+        }
+        else if (body) {
+            request.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, request);
+        if (response.body) {
+            const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
+            return StreamUtil.process(iterable, handler);
+        }
+        return "";
     }
-    const response = await fetch(url, request);
-    if (response.body) {
-        return StreamUtil.decode(StreamUtil.asIterable(response.body));
+    FetchUtil.fetchByChunk = fetchByChunk;
+    async function fetchByLine(url, method, headers, body, handler) {
+        const request = { method };
+        if (handler.controller) {
+            request.signal = handler.controller.signal;
+        }
+        if (headers) {
+            request.headers = headers;
+        }
+        if (typeof body == "string") {
+            request.body = body;
+        }
+        else if (body) {
+            request.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, request);
+        if (response.body) {
+            const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
+            return StreamUtil.process(iterable, handler);
+        }
+        return "";
     }
-    return "";
-}
-async function fetchData(url, method, headers, body) {
-    return JSON.parse(await fetchText(url, method, headers, body));
-}
-async function fetchByChunk(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
-async function fetchByLine(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
+    FetchUtil.fetchByLine = fetchByLine;
+})(FetchUtil || (FetchUtil = {}));
 class AgoraAPI {
     static async arks() {
-        return fetchData(`${this.baseURL}/api/arks`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/arks`, "GET", null, null);
     }
     static async models() {
-        return fetchData(`${this.baseURL}/api/models`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/models`, "GET", null, null);
     }
     static async chats() {
-        return fetchData(`${this.baseURL}/api/chats`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/chats`, "GET", null, null);
     }
     static async create() {
-        return fetchData(`${this.baseURL}/api/create`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/create`, "GET", null, null);
     }
     static async copy(chatID, title) {
-        return fetchData(`${this.baseURL}/api/copy`, "POST", CTJSON, { chatID, title });
+        return FetchUtil.fetchData(`${this.baseURL}/api/copy`, "POST", CTJSON, { chatID, title });
     }
     static async settings(chatID, arkName, combined, setting) {
-        return fetchData(`${this.baseURL}/api/settings`, "POST", CTJSON, { chatID, arkName, combine: combined, setting });
+        return FetchUtil.fetchData(`${this.baseURL}/api/settings`, "POST", CTJSON, { chatID, arkName, combine: combined, setting });
     }
     static async readContext(chatID) {
-        return fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID });
+        return FetchUtil.fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID });
     }
     static async transcript(chatID) {
-        return fetchText(`${this.baseURL}/api/transcript`, "POST", CTJSON, { chatID });
+        return FetchUtil.fetchText(`${this.baseURL}/api/transcript`, "POST", CTJSON, { chatID });
     }
     static async editContext(chatID, index, messages) {
-        return fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID, index, messages });
+        return FetchUtil.fetchData(`${this.baseURL}/api/context`, "POST", CTJSON, { chatID, index, messages });
     }
     static async popMessage(chatID, role, shallow) {
-        return fetchData(`${this.baseURL}/api/pop`, "POST", CTJSON, { chatID, role, shallow });
+        return FetchUtil.fetchData(`${this.baseURL}/api/pop`, "POST", CTJSON, { chatID, role, shallow });
     }
     static async clear(chatID, remember, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/clear`, "POST", CTJSON, { chatID, remember }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/clear`, "POST", CTJSON, { chatID, remember }, { onChunk });
     }
     static async delete(chatID, remember, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/delete`, "POST", CTJSON, { chatID, remember }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/delete`, "POST", CTJSON, { chatID, remember }, { onChunk });
     }
     static async archive(chatID, remember, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/archive`, "POST", CTJSON, { chatID, remember }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/archive`, "POST", CTJSON, { chatID, remember }, { onChunk });
     }
     static async send(chatID, content, images, documents, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/send`, "POST", CTJSON, { chatID, content, images, documents }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/send`, "POST", CTJSON, { chatID, content, images, documents }, { onChunk });
     }
     static async hand(chatID) {
-        return fetchData(`${this.baseURL}/api/hand`, "POST", CTJSON, { chatID });
+        return FetchUtil.fetchData(`${this.baseURL}/api/hand`, "POST", CTJSON, { chatID });
     }
     static async abort(chatID) {
-        return fetchData(`${this.baseURL}/api/abort`, "POST", CTJSON, { chatID });
+        return FetchUtil.fetchData(`${this.baseURL}/api/abort`, "POST", CTJSON, { chatID });
     }
     static async silence(chatID) {
-        return fetchData(`${this.baseURL}/api/silence`, "POST", CTJSON, { chatID });
+        return FetchUtil.fetchData(`${this.baseURL}/api/silence`, "POST", CTJSON, { chatID });
     }
     static async rawSettings(chatID, arkName) {
-        return fetchData(`${this.baseURL}/api/content/raw`, "POST", CTJSON, { chatID, arkName });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/raw`, "POST", CTJSON, { chatID, arkName });
     }
     static async setContext(chatID, index, entry) {
-        return fetchData(`${this.baseURL}/api/content/context`, "POST", CTJSON, { chatID, index, entry });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/context`, "POST", CTJSON, { chatID, index, entry });
     }
     static async prompts() {
-        return fetchData(`${this.baseURL}/api/content/prompts`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/prompts`, "GET", null, null);
     }
     static async readPrompt(arkName, name) {
-        return fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name });
     }
     static async writePrompt(arkName, name, content) {
-        return fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name, content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/prompt`, "POST", CTJSON, { arkName, name, content });
     }
     static async documents() {
-        return fetchData(`${this.baseURL}/api/content/documents`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/documents`, "GET", null, null);
     }
     static async createDocument() {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { create: true });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { create: true });
     }
     static async renameDocument(oldName, newName) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { rename: true, oldName, newName });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { rename: true, oldName, newName });
     }
     static async readDocumentEntry(name) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry" });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry" });
     }
     static async writeDocumentEntry(name, entry) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry", entry });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, kind: "entry", entry });
     }
     static async readDocumentFile(name, ext) {
-        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file" });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file" });
     }
     static async writeDocumentFile(name, ext, content) {
-        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file", content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { name, ext, kind: "file", content });
     }
     static async memories(arkName) {
-        return fetchData(`${this.baseURL}/api/content/memories`, "POST", CTJSON, { arkName });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/memories`, "POST", CTJSON, { arkName });
     }
     static async readMemoryEntry(arkName, name) {
-        return fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry" });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry" });
     }
     static async writeMemoryEntry(arkName, name, entry) {
-        return fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry", entry });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "entry", entry });
     }
     static async readMemoryFile(arkName, name) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file" });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file" });
     }
     static async writeMemoryFile(arkName, name, content) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file", content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, kind: "file", content });
     }
     static async createMemory(arkName) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, create: true });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, create: true });
     }
     static async removeMemory(arkName, name) {
-        return fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, remove: true });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/memory`, "POST", CTJSON, { arkName, name, remove: true });
     }
     static async modelList() {
-        return fetchData(`${this.baseURL}/api/content/models`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/models`, "GET", null, null);
     }
     static async readModel(name) {
-        return fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name });
     }
     static async writeModel(name, model) {
-        return fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name, model });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/model`, "POST", CTJSON, { name, model });
     }
     static async createModel(name) {
-        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { create: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { create: true, name });
     }
     static async renameModel(oldName, newName) {
-        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { rename: true, oldName, newName });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { rename: true, oldName, newName });
     }
     static async removeModel(name) {
-        return fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { remove: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/model`, "POST", CTJSON, { remove: true, name });
     }
     static async imageList() {
-        return fetchData(`${this.baseURL}/api/content/images`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/images`, "GET", null, null);
     }
     static async readImageEntry(name) {
-        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name });
     }
     static async writeImageEntry(name, entry) {
-        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name, entry });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { name, entry });
     }
     static async todoList() {
-        return fetchData(`${this.baseURL}/api/content/todos`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/todos`, "GET", null, null);
     }
     static async readTodo(name) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name });
     }
     static async writeTodo(name, content) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name, content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { name, content });
     }
     static async createArk(name) {
-        return fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { create: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { create: true, name });
     }
     static async removeArk(name) {
-        return fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { delete: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/ark`, "POST", CTJSON, { delete: true, name });
     }
     static async uploadDocument(ext, data) {
-        return fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { upload: true, ext, data });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/document`, "POST", CTJSON, { upload: true, ext, data });
     }
     static async removeDocument(name) {
-        return fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { remove: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/document`, "POST", CTJSON, { remove: true, name });
     }
     static async summarizeDocument(name, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/content/document`, "POST", CTJSON, { summarize: true, name }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/content/document`, "POST", CTJSON, { summarize: true, name }, { onChunk });
     }
     static async uploadImage(ext, data) {
-        return fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { upload: true, ext, data });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/image`, "POST", CTJSON, { upload: true, ext, data });
     }
     static async renameImage(oldName, newName) {
-        return fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { rename: true, oldName, newName });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { rename: true, oldName, newName });
     }
     static async removeImage(name) {
-        return fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { remove: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/image`, "POST", CTJSON, { remove: true, name });
     }
     static async summarizeImage(name, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/content/image`, "POST", CTJSON, { summarize: true, name }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/content/image`, "POST", CTJSON, { summarize: true, name }, { onChunk });
     }
     static async createTodo(name) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { create: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { create: true, name });
     }
     static async renameTodo(oldName, newName) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { rename: true, oldName, newName });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { rename: true, oldName, newName });
     }
     static async removeTodo(name) {
-        return fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { remove: true, name });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/todo`, "POST", CTJSON, { remove: true, name });
     }
     static async ideas() {
-        return fetchData(`${this.baseURL}/api/content/ideas`, "GET", null, null);
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/ideas`, "GET", null, null);
     }
     static async createIdea(name, description) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { create: true, name, description });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { create: true, name, description });
     }
     static async renameIdea(oldName, newName) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, oldName, newName });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, oldName, newName });
     }
     static async renameIdeaEntry(name, key, title) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, name, key, title });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { rename: true, name, key, title });
     }
     static async removeIdea(name) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, name });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, name });
     }
     static async readIdeaSettings() {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings" });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings" });
     }
     static async writeIdeaSettings(setting) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings", setting });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { kind: "settings", setting });
     }
     static async readIdeaSummary(name) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary" });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary" });
     }
     static async writeIdeaSummary(name, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary", content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "summary", content });
     }
     static async readIdeaDescription(name) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description" });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description" });
     }
     static async writeIdeaDescription(name, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description", content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "description", content });
     }
     static async readIdeaCatalogue(name) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue" });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue" });
     }
     static async writeIdeaCatalogue(name, catalogue) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue", content: catalogue });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "catalogue", content: catalogue });
     }
     static async readIdeaEntry(name, key) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry" });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry" });
     }
     static async writeIdeaEntry(name, key, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry", content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, key, kind: "entry", content });
     }
     static async readIdeaInbox(name) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox" });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox" });
     }
     static async writeIdeaInbox(name, content) {
-        return fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox", content });
+        return FetchUtil.fetchText(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { name, kind: "inbox", content });
     }
     static async removeIdeaInbox(name) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, inbox: true, name });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { remove: true, inbox: true, name });
     }
     static async summarizeIdea(name, key, onChunk) {
-        return fetchByChunk(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { summarize: true, name, key }, { onChunk });
+        return FetchUtil.fetchByChunk(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { summarize: true, name, key }, { onChunk });
     }
     static async uploadIdeaInbox(data, sort, ext) {
-        return fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { upload: true, data, sort, ext });
+        return FetchUtil.fetchData(`${this.baseURL}/api/content/idea`, "POST", CTJSON, { upload: true, data, sort, ext });
     }
 }
 AgoraAPI.baseURL = `http://${location.hostname}:${location.port}`;
@@ -1080,82 +1088,6 @@ MenuView.globalToggleRows = [
 MenuView.temperatureValues = [0, 0.25, 0.5, 0.75, 1];
 var TextUtil;
 (function (TextUtil) {
-    function parseLineFields(input, output) {
-        const result = [];
-        for (const line of input.split("\n")) {
-            const match = line.match(/(\w+):(.+)/) ?? [];
-            const key = match[1];
-            const value = match[2];
-            if (key in output) {
-                output[key] = value.trim();
-            }
-            else {
-                result.push(line);
-            }
-        }
-        return result.join("\n");
-    }
-    TextUtil.parseLineFields = parseLineFields;
-    function parseMetaFields(input, output) {
-        const result = [];
-        for (const part of input.split(/\s+/)) {
-            const match = part.match(/(@?\w+)=(.+)/) ?? [];
-            const key = match[1];
-            const value = match[2];
-            if (key in output) {
-                output[key] = value;
-            }
-            else {
-                result.push(part);
-            }
-        }
-        return result.join(" ");
-    }
-    TextUtil.parseMetaFields = parseMetaFields;
-    async function parseStreamMeta(input, onMeta, onText) {
-        let inMeta = false;
-        let remainder = "";
-        for await (const token of metaTokens(input)) {
-            if (inMeta) {
-                if (token == "]]\n" || token == "]]") {
-                    onMeta(remainder);
-                    inMeta = false;
-                    remainder = "";
-                }
-                else {
-                    remainder += token;
-                }
-            }
-            else {
-                if (token == "[[") {
-                    inMeta = true;
-                }
-                else {
-                    onText(token);
-                }
-            }
-        }
-    }
-    TextUtil.parseStreamMeta = parseStreamMeta;
-    async function* metaTokens(stream) {
-        let remainder = "";
-        for await (const chunk of stream) {
-            const text = remainder + chunk;
-            const tokens = text.split(/(\[\[|\]\]\n|\]\])/);
-            remainder = tokens.pop();
-            yield* tokens;
-            if (remainder.endsWith("[") || remainder.endsWith("]")) {
-            }
-            else {
-                yield remainder;
-                remainder = "";
-            }
-        }
-        if (remainder) {
-            yield remainder;
-        }
-    }
-    TextUtil.metaTokens = metaTokens;
     async function* trimChunks(stream) {
         for await (let chunk of stream) {
             chunk = chunk.trim();
@@ -1172,28 +1104,6 @@ var TextUtil;
     }
     TextUtil.cleanChunks = cleanChunks;
     ;
-    async function expandText(input, values, replacer) {
-        let match;
-        while (match = input.match(/\{\{([^{}]+)\}\}/)) {
-            const outer = match[0];
-            const key = match[1];
-            const result = values[key];
-            if (typeof result == "string") {
-                input = input.replace(outer, result);
-            }
-            else {
-                const result = await replacer(key);
-                if (typeof result == "string") {
-                    input = input.replace(outer, result);
-                }
-                else {
-                    input = input.replace(outer, "");
-                }
-            }
-        }
-        return input;
-    }
-    TextUtil.expandText = expandText;
     function shortifyLineNicely(value, sizeLimit) {
         if (value.length > sizeLimit) {
             return value
@@ -1255,46 +1165,6 @@ var TextUtil;
             .trim();
     }
     TextUtil.normalizeAll = normalizeAll;
-    function shiftIndent(value, start, end, delta) {
-        const first = value.lastIndexOf("\n", start - 1) + 1;
-        const found = value.indexOf("\n", end);
-        const last = found < 0 ? value.length : found;
-        const lines = value.slice(first, last).split("\n");
-        const results = [];
-        const starts = [];
-        let position = first;
-        for (const line of lines) {
-            starts.push(position);
-            position += line.length + 1;
-            const lead = line.match(/^[ \t]*/)[0];
-            let tabs = 0;
-            let spaces = 0;
-            for (const char of lead) {
-                if (char == "\t") {
-                    ++tabs;
-                }
-                else {
-                    ++spaces;
-                }
-            }
-            const level = Math.max(0, Math.floor(tabs + spaces * 0.5 + delta));
-            results.push("\t".repeat(level) + line.slice(lead.length));
-        }
-        let newStart = start;
-        let newEnd = end;
-        for (let i = 0; i < lines.length; ++i) {
-            const change = results[i].length - lines[i].length;
-            if (starts[i] < start || (starts[i] == start && change > 0)) {
-                newStart += change;
-            }
-            if (starts[i] < end || (starts[i] == end && change > 0)) {
-                newEnd += change;
-            }
-        }
-        const replacement = results.join("\n");
-        return { value: value.slice(0, first) + replacement + value.slice(last), start: newStart, end: newEnd };
-    }
-    TextUtil.shiftIndent = shiftIndent;
 })(TextUtil || (TextUtil = {}));
 const LINK_START = "(?:https?://|localhost://|\\d{1,3}(?:\\.\\d{1,3}){3}://|www\\.)";
 const LINK_BODY = "[^\\s<>()\\[\\]{}\"']+";
@@ -1684,81 +1554,34 @@ var DateUtil;
         return `${year}-${month}-${day} ${hours}:${minutes}`;
     }
     DateUtil.toLocalFull = toLocalFull;
-    function parseWhen(value) {
-        const delta = value.match(/^(\d+)([A-Za-z]+)$/);
-        if (delta) {
-            return DateUtil.parseDelta(Number(delta[1]), delta[2]);
-        }
-        return DateUtil.parseAbsolute(value);
-    }
-    DateUtil.parseWhen = parseWhen;
-    function formatWhen(when) {
-        if (when == null) {
+    function toUTCWhen(timeValue, useTime) {
+        if (timeValue == null) {
             return null;
         }
-        if (when.hasTime) {
-            const { hours, minutes, seconds } = DateUtil.toLocalParts(when.time);
-            return `${DateUtil.toLocalDate(when.time)}-${hours}:${minutes}:${seconds}`;
+        if (useTime) {
+            const { hours, minutes, seconds } = toUTCParts(timeValue);
+            return `${toUTCDate(timeValue)}-${hours}:${minutes}:${seconds}`;
         }
-        return DateUtil.toLocalDate(when.time);
+        return toUTCDate(timeValue);
     }
-    DateUtil.formatWhen = formatWhen;
-    function whenTime(value) {
-        if (value == null) {
+    DateUtil.toUTCWhen = toUTCWhen;
+    function toLocalWhen(timeValue, useTime) {
+        if (timeValue == null) {
             return null;
         }
-        const parts = value.split("-");
-        const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        if (parts.length == 4) {
-            const time = parts[3].split(":");
-            date.setHours(Number(time[0]), Number(time[1]), Number(time[2] ?? 0));
+        if (useTime) {
+            const { hours, minutes, seconds } = toLocalParts(timeValue);
+            return `${toLocalDate(timeValue)}-${hours}:${minutes}:${seconds}`;
         }
-        return date.getTime();
+        return toLocalDate(timeValue);
     }
-    DateUtil.whenTime = whenTime;
-    function advanceWhen(value, repeat, now) {
-        const match = repeat.match(/^(\d+)([A-Za-z]+)$/);
-        if (match == null) {
-            return value;
-        }
-        const count = Number(match[1]);
-        const unit = match[2];
-        const start = DateUtil.whenTime(value);
-        if (start == null) {
-            return value;
-        }
-        const step = DateUtil.unitMillis(count, unit);
-        let passed = 0;
-        if (step) {
-            passed = Math.floor((now - start) / step) + 1;
-        }
-        else {
-            passed = 1;
-            while (DateUtil.stepDate(start, count, unit, passed + 1) <= now) {
-                ++passed;
-            }
-        }
-        return DateUtil.formatWhen({ time: DateUtil.stepDate(start, count, unit, passed), hasTime: true });
-    }
-    DateUtil.advanceWhen = advanceWhen;
-    function durationMillis(value) {
-        const delta = value?.match(/^(\d+)([A-Za-z]+)$/);
-        if (delta == null) {
-            return null;
-        }
-        return DateUtil.unitMillis(Number(delta[1]), delta[2]);
-    }
-    DateUtil.durationMillis = durationMillis;
-    function nextMinute(now) {
-        return now - now % 60000 + 60000;
-    }
-    DateUtil.nextMinute = nextMinute;
-    function resolveUnit(unit) {
-        const lower = unit.toLowerCase();
+    DateUtil.toLocalWhen = toLocalWhen;
+    function parseUnit(value) {
+        const lower = value.toLowerCase();
         if (lower == "y" || lower == "year" || lower == "years") {
             return "year";
         }
-        if (unit == "M" || lower == "month" || lower == "months") {
+        if (value == "M" || lower == "month" || lower == "months") {
             return "month";
         }
         if (lower == "w" || lower == "week" || lower == "weeks") {
@@ -1770,7 +1593,7 @@ var DateUtil;
         if (lower == "h" || lower == "hour" || lower == "hours") {
             return "hour";
         }
-        if (unit == "m" || lower == "minute" || lower == "minutes") {
+        if (value == "m" || lower == "minute" || lower == "minutes") {
             return "minute";
         }
         if (lower == "s" || lower == "second" || lower == "seconds") {
@@ -1778,127 +1601,122 @@ var DateUtil;
         }
         return null;
     }
-    DateUtil.resolveUnit = resolveUnit;
-    function parseDelta(count, unit) {
-        const resolved = DateUtil.resolveUnit(unit);
-        const date = new Date();
-        if (resolved == "year") {
-            date.setFullYear(date.getFullYear() + count);
-            return { time: date.getTime(), hasTime: false };
+    DateUtil.parseUnit = parseUnit;
+    function parseDelta(value) {
+        const parts = value.split(/(\d+)-?([A-Za-z]+)[-+]?/g);
+        let months = 0;
+        let days = 0;
+        let seconds = 0;
+        while (true) {
+            if (parts.shift()) {
+                return null;
+            }
+            if (parts.length == 0) {
+                return { months, days, seconds };
+            }
+            const number = parseInt(parts.shift());
+            const unit = parseUnit(parts.shift());
+            if (unit == "year") {
+                months += 12 * number;
+            }
+            else if (unit == "month") {
+                months += number;
+            }
+            else if (unit == "week") {
+                days += 7 * number;
+            }
+            else if (unit == "day") {
+                days += number;
+            }
+            else if (unit == "hour") {
+                seconds += 3600 * number;
+            }
+            else if (unit == "minute") {
+                seconds += 60 * number;
+            }
+            else if (unit == "second") {
+                seconds += number;
+            }
+            else {
+                return null;
+            }
         }
-        if (resolved == "month") {
-            date.setMonth(date.getMonth() + count);
-            return { time: date.getTime(), hasTime: false };
-        }
-        if (resolved == "week") {
-            date.setDate(date.getDate() + 7 * count);
-            return { time: date.getTime(), hasTime: false };
-        }
-        if (resolved == "day") {
-            date.setDate(date.getDate() + count);
-            return { time: date.getTime(), hasTime: false };
-        }
-        if (resolved == "hour") {
-            date.setHours(date.getHours() + count);
-            return { time: date.getTime(), hasTime: true };
-        }
-        if (resolved == "minute") {
-            date.setMinutes(date.getMinutes() + count);
-            return { time: date.getTime(), hasTime: true };
-        }
-        if (resolved == "second") {
-            date.setSeconds(date.getSeconds() + count);
-            return { time: date.getTime(), hasTime: true };
-        }
-        return null;
     }
     DateUtil.parseDelta = parseDelta;
-    function parseAbsolute(value) {
-        const parts = value.split("-");
-        const time = parts[parts.length - 1].match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-        let hours = 0;
-        let minutes = 0;
-        let seconds = 0;
-        let hasTime = false;
-        if (time) {
-            hours = Number(time[1]);
-            minutes = Number(time[2]);
-            seconds = Number(time[3] ?? 0);
-            hasTime = true;
-            parts.pop();
+    function formatDelta(delta) {
+        const parts = {
+            Y: Math.floor(delta.months / 12),
+            M: delta.months % 12,
+            W: Math.floor(delta.days / 7),
+            D: delta.days % 7,
+            h: Math.floor(delta.seconds / 3600),
+            m: Math.floor(delta.seconds / 60) % 60,
+            s: delta.seconds % 60
+        };
+        let result = "";
+        for (const unit in parts) {
+            const amount = parts[unit];
+            if (amount) {
+                result += amount;
+                result += unit;
+            }
         }
-        let year = null;
-        let month = null;
-        let day = null;
-        if (parts.length == 3) {
-            year = Number(parts[0]);
-            month = Number(parts[1]);
-            day = Number(parts[2]);
+        return result || "0s";
+    }
+    DateUtil.formatDelta = formatDelta;
+    function parseAbsolute(time, value) {
+        const date = new Date(time);
+        const numbers = value.split(/[-:]/).map(Number);
+        if (value.match(/\d\d\d\d-\d\d-\d\d-\d\d:\d\d:\d\d/)) {
         }
-        else if (parts.length == 2 && parts[0].length == 4) {
-            year = Number(parts[0]);
-            month = Number(parts[1]);
-            day = 1;
+        else if (value.match(/\d\d\d\d-\d\d-\d\d-\d\d:\d\d/)) {
+            numbers.push(0);
         }
-        else if (parts.length == 2) {
-            year = new Date().getFullYear();
-            month = Number(parts[0]);
-            day = Number(parts[1]);
+        else if (value.match(/\d\d\d\d-\d\d-\d\d/)) {
+            numbers.push(6, 0, 0);
+        }
+        else if (value.match(/\d\d\d\d-\d\d/)) {
+            numbers.push(1, 6, 0, 0);
+        }
+        else if (value.match(/\d\d\d\d/)) {
+            numbers.push(1, 1, 6, 0, 0);
+        }
+        else if (value.match(/\d\d-\d\d-\d\d:\d\d:\d\d/)) {
+            numbers.unshift(date.getFullYear());
+        }
+        else if (value.match(/\d\d-\d\d-\d\d:\d\d/)) {
+            numbers.unshift(date.getFullYear());
+            numbers.push(0);
+        }
+        else if (value.match(/\d\d-\d\d/)) {
+            numbers.unshift(date.getFullYear());
+            numbers.push(6, 0, 0);
+        }
+        else if (value.match(/\d\d:\d\d:\d\d/)) {
+            numbers.unshift(date.getFullYear(), 1 + date.getMonth(), date.getDate());
+        }
+        else if (value.match(/\d\d:\d\d/)) {
+            numbers.unshift(date.getFullYear(), 1 + date.getMonth(), date.getDate());
+            numbers.push(0);
         }
         else {
             return null;
         }
-        const date = new Date(year, month - 1, day, hours, minutes, seconds);
-        if (isNaN(date.getTime())) {
-            return null;
-        }
-        return { time: date.getTime(), hasTime };
+        date.setFullYear(numbers[0]);
+        date.setMonth(numbers[1] - 1);
+        date.setDate(numbers[2]);
+        date.setHours(numbers[3]);
+        date.setMinutes(numbers[4]);
+        date.setSeconds(numbers[5]);
+        date.setMilliseconds(0);
+        return date.getTime();
     }
     DateUtil.parseAbsolute = parseAbsolute;
-    function unitMillis(count, unit) {
-        const resolved = DateUtil.resolveUnit(unit);
-        if (resolved == "week") {
-            return 7 * 86400000 * count;
-        }
-        if (resolved == "day") {
-            return 86400000 * count;
-        }
-        if (resolved == "hour") {
-            return 3600000 * count;
-        }
-        if (resolved == "minute") {
-            return 60000 * count;
-        }
-        if (resolved == "second") {
-            return 1000 * count;
-        }
-        return null;
-    }
-    DateUtil.unitMillis = unitMillis;
-    function stepDate(start, count, unit, passed) {
-        const resolved = DateUtil.resolveUnit(unit);
-        const date = new Date(start);
-        if (resolved == "year") {
-            date.setFullYear(date.getFullYear() + count * passed);
-        }
-        else if (resolved == "month") {
-            date.setMonth(date.getMonth() + count * passed);
-        }
-        else if (resolved == "week") {
-            date.setDate(date.getDate() + 7 * count * passed);
-        }
-        else if (resolved == "day") {
-            date.setDate(date.getDate() + count * passed);
-        }
-        else if (resolved == "hour") {
-            date.setHours(date.getHours() + count * passed);
-        }
-        else if (resolved == "minute") {
-            date.setMinutes(date.getMinutes() + count * passed);
-        }
-        else if (resolved == "second") {
-            date.setSeconds(date.getSeconds() + count * passed);
-        }
+    function stepDate(time, delta) {
+        const date = new Date(time);
+        date.setMonth(date.getMonth() + delta.months);
+        date.setDate(date.getDate() + delta.days);
+        date.setSeconds(date.getSeconds() + delta.seconds);
         return date.getTime();
     }
     DateUtil.stepDate = stepDate;
@@ -2179,6 +1997,147 @@ class ContextView {
         }
     }
 }
+var ParseUtil;
+(function (ParseUtil) {
+    function parseLineFields(input, output) {
+        const result = [];
+        for (const line of input.split("\n")) {
+            const match = line.match(/(\w+):(.+)/) ?? [];
+            const key = match[1];
+            const value = match[2];
+            if (key in output) {
+                output[key] = value.trim();
+            }
+            else {
+                result.push(line);
+            }
+        }
+        return result.join("\n");
+    }
+    ParseUtil.parseLineFields = parseLineFields;
+    function parseMetaFields(input, output) {
+        const result = [];
+        for (const part of input.split(/\s+/)) {
+            const match = part.match(/(@?\w+)=(.+)/) ?? [];
+            const key = match[1];
+            const value = match[2];
+            if (key in output) {
+                output[key] = value;
+            }
+            else {
+                result.push(part);
+            }
+        }
+        return result.join(" ");
+    }
+    ParseUtil.parseMetaFields = parseMetaFields;
+    async function parseStreamMeta(input, onMeta, onText) {
+        let inMeta = false;
+        let remainder = "";
+        for await (const token of metaTokens(input)) {
+            if (inMeta) {
+                if (token == "]]\n" || token == "]]") {
+                    onMeta(remainder);
+                    inMeta = false;
+                    remainder = "";
+                }
+                else {
+                    remainder += token;
+                }
+            }
+            else {
+                if (token == "[[") {
+                    inMeta = true;
+                }
+                else {
+                    onText(token);
+                }
+            }
+        }
+    }
+    ParseUtil.parseStreamMeta = parseStreamMeta;
+    async function* metaTokens(stream) {
+        let remainder = "";
+        for await (const chunk of stream) {
+            const text = remainder + chunk;
+            const tokens = text.split(/(\[\[|\]\]\n|\]\])/);
+            remainder = tokens.pop();
+            yield* tokens;
+            if (remainder.endsWith("[") || remainder.endsWith("]")) {
+            }
+            else {
+                yield remainder;
+                remainder = "";
+            }
+        }
+        if (remainder) {
+            yield remainder;
+        }
+    }
+    ParseUtil.metaTokens = metaTokens;
+    async function expandText(input, values, replacer) {
+        let match;
+        while (match = input.match(/\{\{([^{}]+)\}\}/)) {
+            const outer = match[0];
+            const key = match[1];
+            const result = values[key];
+            if (typeof result == "string") {
+                input = input.replace(outer, result);
+            }
+            else {
+                const result = await replacer(key);
+                if (typeof result == "string") {
+                    input = input.replace(outer, result);
+                }
+                else {
+                    input = input.replace(outer, "");
+                }
+            }
+        }
+        return input;
+    }
+    ParseUtil.expandText = expandText;
+    function shiftIndent(value, start, end, delta) {
+        const first = value.lastIndexOf("\n", start - 1) + 1;
+        const found = value.indexOf("\n", end);
+        const last = found < 0 ? value.length : found;
+        const lines = value.slice(first, last).split("\n");
+        const results = [];
+        const starts = [];
+        let position = first;
+        for (const line of lines) {
+            starts.push(position);
+            position += line.length + 1;
+            const lead = line.match(/^[ \t]*/)[0];
+            let tabs = 0;
+            let spaces = 0;
+            for (const char of lead) {
+                if (char == "\t") {
+                    ++tabs;
+                }
+                else {
+                    ++spaces;
+                }
+            }
+            const level = Math.max(0, Math.floor(tabs + spaces * 0.5 + delta));
+            results.push("\t".repeat(level) + line.slice(lead.length));
+        }
+        let newStart = start;
+        let newEnd = end;
+        for (let i = 0; i < lines.length; ++i) {
+            const change = results[i].length - lines[i].length;
+            if (starts[i] < start || (starts[i] == start && change > 0)) {
+                newStart += change;
+            }
+            if (starts[i] < end || (starts[i] == end && change > 0)) {
+                newEnd += change;
+            }
+        }
+        const replacement = results.join("\n");
+        return { value: value.slice(0, first) + replacement + value.slice(last), start: newStart, end: newEnd };
+    }
+    ParseUtil.shiftIndent = shiftIndent;
+})(ParseUtil || (ParseUtil = {}));
 var TextEditor;
 (function (TextEditor) {
     function bind(input) {
@@ -2230,7 +2189,7 @@ var TextEditor;
     }
     TextEditor.onKeyDown = onKeyDown;
     function shiftIndent(input, delta) {
-        const result = TextUtil.shiftIndent(input.value, input.selectionStart, input.selectionEnd, delta);
+        const result = ParseUtil.shiftIndent(input.value, input.selectionStart, input.selectionEnd, delta);
         input.value = result.value;
         input.selectionStart = result.start;
         input.selectionEnd = result.end;

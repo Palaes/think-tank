@@ -1,5 +1,6 @@
 /// <reference path="../../Common/Globals.ts" />
 /// <reference path="../../Common/StreamUtil.ts" />
+/// <reference path="../../Common/FetchUtil.ts" />
 /// <reference path="../../Adapter/ChatService.ts" />
 
 class TextHandlers {
@@ -124,7 +125,7 @@ class TextHandlers {
 		};
 
 		const print = state.getBoolean("print") ?? true;
-		const handler: FetchHandler = {
+		const handler: FetchUtil.Handler = {
 			onChunk: (chunk: string) => {
 				if (print) {
 					state.stream(chunk);

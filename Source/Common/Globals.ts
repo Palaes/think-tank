@@ -1,3 +1,5 @@
+type ByteCallback = (data: Uint8Array) => void;
+
 type StringCallback = (value: string) => void;
 
 type StringProcessor = (value: string) => string;

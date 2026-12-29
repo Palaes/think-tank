@@ -77,7 +77,7 @@ namespace ChatUtil {
 	};
 
 	export async function initialize(): Promise<void> {
-		await NodeUtil.makeDirPromise(chatsPath, { recursive: true });
+		await NodeUtil.makeDir(chatsPath, { recursive: true });
 		await SettingsUtil.ensure(globalSettingsPath, defaultGlobalSettings);
 	}
 
@@ -165,7 +165,7 @@ namespace ChatUtil {
 	export async function createChat(): Promise<ChatMeta> {
 		const chatMeta = await createMeta();
 		const chatFolder = NodeUtil.getPath(chatsPath, chatMeta.chatID);
-		await NodeUtil.makeDirPromise(chatFolder, { recursive: true });
+		await NodeUtil.makeDir(chatFolder, { recursive: true });
 		await editChatSettings(chatMeta.chatID, {
 			title: chatMeta.title,
 			created: chatMeta.created,
@@ -181,16 +181,16 @@ namespace ChatUtil {
 		const { chatID, created, updated, viewed } = await createMeta();
 		const sourceFolder = NodeUtil.getPath(chatsPath, sourceID);
 		const chatFolder = NodeUtil.getPath(chatsPath, chatID);
-		await NodeUtil.makeDirPromise(chatFolder, { recursive: true });
+		await NodeUtil.makeDir(chatFolder, { recursive: true });
 		const sourceSettings = NodeUtil.getPath(sourceFolder, "settings.json");
 		const settingsPath = NodeUtil.getPath(chatFolder, "settings.json");
-		await NodeUtil.copyPromise(sourceSettings, settingsPath);
+		await NodeUtil.copy(sourceSettings, settingsPath);
 		const sourceArchive = NodeUtil.getPath(sourceFolder, "archive.json");
 		const archivePath = NodeUtil.getPath(chatFolder, "archive.json");
-		await NodeUtil.copyPromise(sourceArchive, archivePath);
+		await NodeUtil.copy(sourceArchive, archivePath);
 		const sourceActive = NodeUtil.getPath(sourceFolder, "active.json");
 		const activePath = NodeUtil.getPath(chatFolder, "active.json");
-		await NodeUtil.copyPromise(sourceActive, activePath);
+		await NodeUtil.copy(sourceActive, activePath);
 		await editChatSettings(chatID, {
 			title,
 			created,
@@ -220,7 +220,7 @@ namespace ChatUtil {
 
 	export async function deleteChat(chatID: string): Promise<void> {
 		const chatFolder = NodeUtil.getPath(chatsPath, chatID);
-		await NodeUtil.removePromise(chatFolder, { recursive: true });
+		await NodeUtil.remove(chatFolder, { recursive: true });
 	}
 
 	export async function readContext(chatID: string): Promise<ContextEntry[]> {

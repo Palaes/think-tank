@@ -160,14 +160,14 @@ Check a Prisms generation:
 		const files = getFileNames(name, ext);
 		try {
 			const path = NodeUtil.getPath(storagePath, files.large);
-			const data = await NodeUtil.readFilePromise(path);
+			const data = await NodeUtil.readFile(path);
 			return data.toString("base64");
 		} catch {
 			// may not exist
 		}
 		try {
 			const path = NodeUtil.getPath(storagePath, files.original);
-			const data = await NodeUtil.readFilePromise(path);
+			const data = await NodeUtil.readFile(path);
 			return data.toString("base64");
 		} catch {
 			// may not exist
@@ -261,10 +261,10 @@ Check a Prisms generation:
 
 	export async function saveImage(name: string, ext: string, data: string): Promise<ImageFiles> {
 		const settings = await readSettings();
-		await NodeUtil.makeDirPromise(storagePath, { recursive: true });
+		await NodeUtil.makeDir(storagePath, { recursive: true });
 		const files = getFileNames(name, ext);
 		const originalPath = NodeUtil.getPath(storagePath, files.original);
-		await NodeUtil.writeFilePromise(originalPath, Buffer.from(data, "base64"));
+		await NodeUtil.writeFile(originalPath, Buffer.from(data, "base64"));
 		if (settings.convertLargeCommand) {
 			const largePath = NodeUtil.getPath(storagePath, files.large);
 			await convertImage(settings.convertLargeCommand, originalPath, largePath);
@@ -362,19 +362,19 @@ Check a Prisms generation:
 	}
 
 	export async function detectCommands(): Promise<Partial<ImageSettings>> {
-		if (await NodeUtil.executeProcess("sips", "", "--help")) {
+		if (await NodeUtil.executeProcess("sips", [ "--help" ], "")) {
 			return {
 				convertLargeCommand: "sips -Z 1536 {{input}} --out {{output}}",
 				convertSmallCommand: "sips -Z 768 {{input}} --out {{output}}"
 			};
 		}
-		if (await NodeUtil.executeProcess("ffmpeg", "", "-version")) {
+		if (await NodeUtil.executeProcess("ffmpeg", [ "-version" ], "")) {
 			return {
 				convertLargeCommand: "ffmpeg -i {{input}} -vf scale=1536:1536:force_original_aspect_ratio=decrease {{output}}",
 				convertSmallCommand: "ffmpeg -i {{input}} -vf scale=768:768:force_original_aspect_ratio=decrease {{output}}"
 			};
 		}
-		if (await NodeUtil.executeProcess("magick", "", "-version")) {
+		if (await NodeUtil.executeProcess("magick", [ "-version" ], "")) {
 			return {
 				convertLargeCommand: "magick {{input}} -resize 1536x1536 {{output}}",
 				convertSmallCommand: "magick {{input}} -resize 768x768 {{output}}"
@@ -393,7 +393,7 @@ Check a Prisms generation:
 				.replace("{{input}}", inputPath)
 				.replace("{{output}}", outputPath));
 		}
-		await NodeUtil.executeProcess(args[0], "", ...args.slice(1));
+		await NodeUtil.executeProcess(args[0], args.slice(1), "");
 	}
 
 	// support codes for settings UI
@@ -472,7 +472,7 @@ Check a Prisms generation:
 
 	export async function moveFile(from: string, to: string): Promise<void> {
 		try {
-			await NodeUtil.renamePromise(NodeUtil.getPath(storagePath, from), NodeUtil.getPath(storagePath, to));
+			await NodeUtil.rename(NodeUtil.getPath(storagePath, from), NodeUtil.getPath(storagePath, to));
 		} catch {
 			// the derived file may not exist
 		}
@@ -480,7 +480,7 @@ Check a Prisms generation:
 
 	export async function removeFile(file: string): Promise<void> {
 		try {
-			await NodeUtil.removePromise(NodeUtil.getPath(storagePath, file));
+			await NodeUtil.remove(NodeUtil.getPath(storagePath, file));
 		} catch {
 			// may not exist
 		}

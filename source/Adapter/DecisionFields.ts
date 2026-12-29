@@ -1,4 +1,4 @@
-/// <reference path="../Common/TextUtil.ts" />
+/// <reference path="../Common/ParseUtil.ts" />
 /// <reference path="./DecisionAdapter.ts" />
 
 namespace DecisionFields {
@@ -26,7 +26,7 @@ namespace DecisionFields {
 				values[field.name] = field.value;
 			}
 		}
-		const remainder = TextUtil.parseLineFields(response, values);
+		const remainder = ParseUtil.parseLineFields(response, values);
 		const result = {};
 		for (const key in fields) {
 			const field = fields[key];

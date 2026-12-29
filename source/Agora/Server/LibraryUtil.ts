@@ -3,7 +3,7 @@
 /// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
 
-interface NameParts extends DateParts {
+interface NameParts extends DateUtil.Parts {
 	time: number;
 	index: number;
 	padded: string;
@@ -11,7 +11,7 @@ interface NameParts extends DateParts {
 
 namespace LibraryUtil {
 	export async function ensure(root: string, defaults: any): Promise<void> {
-		await NodeUtil.makeDirPromise(root, { recursive: true });
+		await NodeUtil.makeDir(root, { recursive: true });
 		const settingsPath = NodeUtil.getPath(root, "settings.json");
 		await SettingsUtil.ensure(settingsPath, defaults);
 		const cataloguePath = NodeUtil.getPath(root, "catalogue.json");
@@ -95,7 +95,7 @@ namespace LibraryUtil {
 
 	export async function listDirectoryEntries(root: string): Promise<string[]> {
 		try {
-			return await NodeUtil.readDirPromise(root);
+			return await NodeUtil.readDir(root);
 		} catch {
 			console.warn(`unable to list directory of ${root}`);
 		}

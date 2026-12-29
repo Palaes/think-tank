@@ -9,6 +9,14 @@
 /// <reference path="DIAdapter.ts" />
 
 namespace ChatService {
+	export interface Handler {
+		controller?: AbortController;
+		checkAbort?: () => boolean;
+		onChunk?: (chunk: string) => string;
+		onSpeak?: (chunk: string) => void;
+		onError?: (error: Error) => string;
+	}
+
 	const adapters = {
 		"default": OllamaAdapter,
 		"ollama": OllamaAdapter,
@@ -17,7 +25,7 @@ namespace ChatService {
 		"openai": OpenAIAdapter
 	};
 
-	export async function generate(params: ChatParams, context: ChatMessage[], handler: FetchHandler): Promise<string> {
+	export async function generate(params: ChatParams, context: ChatMessage[], handler: Handler): Promise<string> {
 		const adapter = adapters[params.APIType] ?? adapters["default"];
 		const input = adapter.createChatRequestBody(params, context);
 
@@ -26,7 +34,7 @@ namespace ChatService {
 
 		const processor = (line: string) => {
 			try {
-				checkAbort(handler);
+				FetchUtil.checkAbort(handler);
 				const data = adapter.processChatResponseLine(params, line);
 				if (data.thinking) {
 					streamThought(params.thought, thought, wrote, data.thinking, handler.onChunk);
@@ -59,7 +67,7 @@ namespace ChatService {
 
 		const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
 		try {
-			const result = await fetchByLine(params.APIHost, "POST", headers, input, wrapper);
+			const result = await FetchUtil.fetchByLine(params.APIHost, "POST", headers, input, wrapper);
 			return result.trim();
 		} catch (error) {
 			if (handler.onError) {

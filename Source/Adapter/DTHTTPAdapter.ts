@@ -194,7 +194,7 @@ namespace DTHTTPAdapter {
 
 	function readInputImage(data: DTHImageGenParams): string {
 		if (data.inputMode == "path") {
-			const buffer = NodeUtil.readFileSync(data.inputImage);
+			const buffer = NodeUtil.fs.readFileSync(data.inputImage);
 			return buffer.toString("base64");
 		}
 		return data.inputImage;

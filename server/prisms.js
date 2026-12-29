@@ -1,243 +1,6 @@
-var NodeUtil;
-(function (NodeUtil) {
-    NodeUtil.os = require("os");
-    NodeUtil.path = require("path");
-    function getPath(...segments) {
-        return NodeUtil.path.join(...segments);
-    }
-    NodeUtil.getPath = getPath;
-    NodeUtil.fs = require("fs");
-    function accessSync(path) {
-        return NodeUtil.fs.accessSync(path);
-    }
-    NodeUtil.accessSync = accessSync;
-    function makeDirSync(path, options) {
-        return NodeUtil.fs.mkdirSync(path, options);
-    }
-    NodeUtil.makeDirSync = makeDirSync;
-    function readFileSync(path, encoding) {
-        return NodeUtil.fs.readFileSync(path, encoding);
-    }
-    NodeUtil.readFileSync = readFileSync;
-    function writeFileSync(path, content, encoding) {
-        return NodeUtil.fs.writeFileSync(path, content, encoding);
-    }
-    NodeUtil.writeFileSync = writeFileSync;
-    function readDirSync(path) {
-        return NodeUtil.fs.readdirSync(path);
-    }
-    NodeUtil.readDirSync = readDirSync;
-    function copySync(source, destination, options) {
-        return NodeUtil.fs.cpSync(source, destination, options);
-    }
-    NodeUtil.copySync = copySync;
-    function renameSync(source, destination, options) {
-        return NodeUtil.fs.renameSync(source, destination);
-    }
-    NodeUtil.renameSync = renameSync;
-    function removeSync(path, options) {
-        return NodeUtil.fs.rmSync(path, options);
-    }
-    NodeUtil.removeSync = removeSync;
-    async function accessPromise(path) {
-        return NodeUtil.fs.promises.access(path);
-    }
-    NodeUtil.accessPromise = accessPromise;
-    async function makeDirPromise(path, options) {
-        return NodeUtil.fs.promises.mkdir(path, options);
-    }
-    NodeUtil.makeDirPromise = makeDirPromise;
-    async function readFilePromise(path, encoding) {
-        return NodeUtil.fs.promises.readFile(path, encoding);
-    }
-    NodeUtil.readFilePromise = readFilePromise;
-    async function writeFilePromise(path, content, encoding) {
-        return NodeUtil.fs.promises.writeFile(path, content, encoding);
-    }
-    NodeUtil.writeFilePromise = writeFilePromise;
-    async function appendFilePromise(path, content, encoding) {
-        return NodeUtil.fs.promises.appendFile(path, content, encoding);
-    }
-    NodeUtil.appendFilePromise = appendFilePromise;
-    async function readDirPromise(path) {
-        return NodeUtil.fs.promises.readdir(path);
-    }
-    NodeUtil.readDirPromise = readDirPromise;
-    async function copyPromise(source, destination, options) {
-        return NodeUtil.fs.promises.cp(source, destination, options);
-    }
-    NodeUtil.copyPromise = copyPromise;
-    async function renamePromise(source, destination, options) {
-        return NodeUtil.fs.promises.rename(source, destination);
-    }
-    NodeUtil.renamePromise = renamePromise;
-    async function removePromise(path, options) {
-        return NodeUtil.fs.promises.rm(path, options);
-    }
-    NodeUtil.removePromise = removePromise;
-    NodeUtil.http = require("http");
-    NodeUtil.zlib = require("zlib");
-    NodeUtil.process = require("child_process");
-    async function executeProcess(command, input, ...args) {
-        const child = NodeUtil.process.spawn(command, args);
-        return new Promise(resolve => {
-            let stdout = "";
-            child.stdout.on("data", data => {
-                stdout += data.toString();
-            });
-            child.stderr.on("data", data => {
-                console.warn(data.toString());
-            });
-            child.on("error", error => {
-                console.warn(`unable to spawn ${command}`);
-                console.warn(error);
-                resolve(null);
-            });
-            child.on("close", code => {
-                if (code) {
-                    console.warn(`${command} ended with code ${code}`);
-                    resolve(null);
-                }
-                else {
-                    resolve(stdout);
-                }
-            });
-            child.stdin.on("error", error => {
-                console.warn(`unable to write stdin to ${command}`);
-                console.warn(error);
-                resolve(null);
-            });
-            child.stdin.end(input);
-        });
-    }
-    NodeUtil.executeProcess = executeProcess;
-})(NodeUtil || (NodeUtil = {}));
 const ENCODING = "utf-8";
 const CTTEXT = { "Content-Type": "text/plain" };
 const CTJSON = { "Content-Type": "application/json" };
-class MLock {
-    constructor() {
-        this.release = () => { };
-        this.promise = new Promise(resolve => this.release = resolve);
-    }
-}
-var Mutex;
-(function (Mutex) {
-    const locks = {};
-    async function lock(key) {
-        const prev = locks[key];
-        const lock = new MLock();
-        locks[key] = lock;
-        if (prev) {
-            await prev.promise;
-        }
-        return lock;
-    }
-    Mutex.lock = lock;
-})(Mutex || (Mutex = {}));
-var FileUtil;
-(function (FileUtil) {
-    async function exists(path) {
-        try {
-            await NodeUtil.accessPromise(path);
-            return true;
-        }
-        catch {
-            return false;
-        }
-    }
-    FileUtil.exists = exists;
-    async function lock(path) {
-        return Mutex.lock(path);
-    }
-    FileUtil.lock = lock;
-    function readTextSync(path) {
-        try {
-            return NodeUtil.readFileSync(path, ENCODING);
-        }
-        catch {
-            console.warn(`unable to read ${path}`);
-        }
-        return null;
-    }
-    FileUtil.readTextSync = readTextSync;
-    function readJSONSync(path) {
-        return parseJSON(path, readTextSync(path));
-    }
-    FileUtil.readJSONSync = readJSONSync;
-    function writeTextSync(path, content) {
-        try {
-            NodeUtil.writeFileSync(path, content, ENCODING);
-        }
-        catch {
-            console.error(`unable to write ${path}`);
-        }
-    }
-    FileUtil.writeTextSync = writeTextSync;
-    function writeJSONSync(path, data) {
-        writeTextSync(path, JSON.stringify(data, null, "\t"));
-    }
-    FileUtil.writeJSONSync = writeJSONSync;
-    async function readTextRAW(path) {
-        try {
-            return await NodeUtil.readFilePromise(path, ENCODING);
-        }
-        catch {
-            console.warn(`unable to read ${path}`);
-        }
-        return null;
-    }
-    FileUtil.readTextRAW = readTextRAW;
-    async function readJSONRAW(path) {
-        return parseJSON(path, await readTextRAW(path));
-    }
-    FileUtil.readJSONRAW = readJSONRAW;
-    async function writeTextRAW(path, content) {
-        try {
-            await NodeUtil.writeFilePromise(path, content, ENCODING);
-        }
-        catch {
-            console.error(`unable to write ${path}`);
-        }
-    }
-    FileUtil.writeTextRAW = writeTextRAW;
-    async function writeJSONRAW(path, data) {
-        await writeTextRAW(path, JSON.stringify(data, null, "\t"));
-    }
-    FileUtil.writeJSONRAW = writeJSONRAW;
-    async function readTextLocked(path) {
-        const lock = await FileUtil.lock(path);
-        const result = await readTextRAW(path);
-        lock.release();
-        return result;
-    }
-    FileUtil.readTextLocked = readTextLocked;
-    async function readJSONLocked(path) {
-        return parseJSON(path, await readTextLocked(path));
-    }
-    FileUtil.readJSONLocked = readJSONLocked;
-    async function writeTextLocked(path, content) {
-        const lock = await FileUtil.lock(path);
-        await writeTextRAW(path, content);
-        lock.release();
-    }
-    FileUtil.writeTextLocked = writeTextLocked;
-    async function writeJSONLocked(path, data) {
-        await writeTextLocked(path, JSON.stringify(data, null, "\t"));
-    }
-    FileUtil.writeJSONLocked = writeJSONLocked;
-    function parseJSON(path, content) {
-        if (content) {
-            try {
-                return JSON.parse(content);
-            }
-            catch {
-                console.error(`unable to parse ${path}`);
-            }
-        }
-        return null;
-    }
-})(FileUtil || (FileUtil = {}));
 var StreamUtil;
 (function (StreamUtil) {
     async function* asIterable(stream) {
@@ -337,115 +100,326 @@ var StreamUtil;
     }
     StreamUtil.process = process;
 })(StreamUtil || (StreamUtil = {}));
-function sendError(response, status, message, error) {
-    if (response.headersSent) {
-        response.end(`\n\n[Error: ${message}]`);
+var NodeUtil;
+(function (NodeUtil) {
+    NodeUtil.os = require("os");
+    NodeUtil.path = require("path");
+    function getPath(...segments) {
+        return NodeUtil.path.join(...segments);
     }
-    else {
-        response.writeHead(status, CTTEXT);
-        response.end(message);
+    NodeUtil.getPath = getPath;
+    NodeUtil.fs = require("fs");
+    async function access(path) {
+        return NodeUtil.fs.promises.access(path);
     }
-    console.error(message);
-    console.error(error);
-}
-async function handleWith(request, response, handler) {
-    let requestText;
-    try {
-        requestText = await StreamUtil.decode(request);
+    NodeUtil.access = access;
+    async function readDir(path) {
+        return NodeUtil.fs.promises.readdir(path);
     }
-    catch (error) {
-        sendError(response, 400, "unable to decode request text", error);
-        return;
+    NodeUtil.readDir = readDir;
+    async function makeDir(path, options) {
+        return NodeUtil.fs.promises.mkdir(path, options);
     }
-    let requestData;
-    const contentType = request.headers["content-type"];
-    if (contentType == null) {
-        if (requestText.length) {
-            sendError(response, 400, "content type missing for body", null);
-            return;
+    NodeUtil.makeDir = makeDir;
+    async function readFile(path, encoding) {
+        return NodeUtil.fs.promises.readFile(path, encoding);
+    }
+    NodeUtil.readFile = readFile;
+    async function writeFile(path, content, encoding) {
+        return NodeUtil.fs.promises.writeFile(path, content, encoding);
+    }
+    NodeUtil.writeFile = writeFile;
+    async function appendFile(path, content, encoding) {
+        return NodeUtil.fs.promises.appendFile(path, content, encoding);
+    }
+    NodeUtil.appendFile = appendFile;
+    async function copy(source, destination, options) {
+        return NodeUtil.fs.promises.cp(source, destination, options);
+    }
+    NodeUtil.copy = copy;
+    async function rename(source, destination) {
+        return NodeUtil.fs.promises.rename(source, destination);
+    }
+    NodeUtil.rename = rename;
+    async function remove(path, options) {
+        return NodeUtil.fs.promises.rm(path, options);
+    }
+    NodeUtil.remove = remove;
+    NodeUtil.http = require("http");
+    NodeUtil.zlib = require("zlib");
+    NodeUtil.process = require("child_process");
+    async function executeProcess(command, args, input) {
+        const child = NodeUtil.process.spawn(command, args);
+        let result = "";
+        child.stdout.on("data", data => {
+            result += data.toString();
+        });
+        child.stderr.on("data", data => {
+            console.warn(data.toString());
+        });
+        child.stdin.on("error", error => {
+        });
+        return new Promise(resolve => {
+            child.on("close", code => {
+                if (code) {
+                    console.warn(`${command} ended with code ${code}`);
+                    resolve(null);
+                }
+                else {
+                    resolve(result);
+                }
+            });
+            child.on("error", error => {
+                console.warn(error);
+                resolve(null);
+            });
+            child.stdin.end(input);
+        });
+    }
+    NodeUtil.executeProcess = executeProcess;
+    async function streamProcess(command, args, input, outCallback, errCallback, signal) {
+        const child = NodeUtil.process.spawn(command, args);
+        const abortCallback = event => {
+            child.kill();
+        };
+        if (signal) {
+            signal.addEventListener("abort", abortCallback);
+        }
+        child.stdin.on("error", error => {
+        });
+        const closed = new Promise(resolve => {
+            child.on("close", code => {
+                resolve(code);
+            });
+            child.on("error", error => {
+                console.warn(error);
+                resolve(null);
+            });
+        });
+        try {
+            child.stdin.end(input);
+            if (outCallback) {
+                for await (const line of StreamUtil.byLine(child.stdout)) {
+                    outCallback(line);
+                }
+            }
+            if (errCallback) {
+                for await (const line of StreamUtil.byLine(child.stderr)) {
+                    errCallback(line);
+                }
+            }
+            return await closed;
+        }
+        finally {
+            if (signal) {
+                signal.removeEventListener("abort", abortCallback);
+            }
         }
     }
-    else if (contentType.toLowerCase().includes("json")) {
+    NodeUtil.streamProcess = streamProcess;
+})(NodeUtil || (NodeUtil = {}));
+var FileUtil;
+(function (FileUtil) {
+    class Lock {
+        constructor() {
+            this.release = () => { };
+            this.promise = new Promise(resolve => this.release = resolve);
+        }
+    }
+    const locks = {};
+    async function lock(key) {
+        const prev = locks[key];
+        const lock = new Lock();
+        locks[key] = lock;
+        if (prev) {
+            await prev.promise;
+        }
+        return lock;
+    }
+    FileUtil.lock = lock;
+    async function exists(path) {
         try {
-            requestData = JSON.parse(requestText);
+            await NodeUtil.access(path);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
+    FileUtil.exists = exists;
+    async function readTextRAW(path) {
+        try {
+            return await NodeUtil.readFile(path, ENCODING);
+        }
+        catch {
+            console.warn(`unable to read ${path}`);
+        }
+        return null;
+    }
+    FileUtil.readTextRAW = readTextRAW;
+    async function readJSONRAW(path) {
+        return parseJSON(path, await readTextRAW(path));
+    }
+    FileUtil.readJSONRAW = readJSONRAW;
+    async function writeTextRAW(path, content) {
+        try {
+            return await NodeUtil.writeFile(path, content, ENCODING);
+        }
+        catch {
+            console.error(`unable to write ${path}`);
+        }
+    }
+    FileUtil.writeTextRAW = writeTextRAW;
+    async function writeJSONRAW(path, data) {
+        return writeTextRAW(path, JSON.stringify(data, null, "\t"));
+    }
+    FileUtil.writeJSONRAW = writeJSONRAW;
+    async function readTextLocked(path) {
+        const lock = await FileUtil.lock(path);
+        const result = await readTextRAW(path);
+        lock.release();
+        return result;
+    }
+    FileUtil.readTextLocked = readTextLocked;
+    async function readJSONLocked(path) {
+        return parseJSON(path, await readTextLocked(path));
+    }
+    FileUtil.readJSONLocked = readJSONLocked;
+    async function writeTextLocked(path, content) {
+        const lock = await FileUtil.lock(path);
+        await writeTextRAW(path, content);
+        lock.release();
+    }
+    FileUtil.writeTextLocked = writeTextLocked;
+    async function writeJSONLocked(path, data) {
+        await writeTextLocked(path, JSON.stringify(data, null, "\t"));
+    }
+    FileUtil.writeJSONLocked = writeJSONLocked;
+    function parseJSON(path, content) {
+        if (content) {
+            try {
+                return JSON.parse(content);
+            }
+            catch {
+                console.error(`unable to parse ${path}`);
+            }
+        }
+        return null;
+    }
+})(FileUtil || (FileUtil = {}));
+var ServerUtil;
+(function (ServerUtil) {
+    function sendError(response, status, message, error) {
+        if (response.headersSent) {
+            response.end(`\n\n[Error: ${message}]`);
+        }
+        else {
+            response.writeHead(status, CTTEXT);
+            response.end(message);
+        }
+        console.error(message);
+        console.error(error);
+    }
+    async function handleWith(request, response, handler) {
+        let requestText;
+        try {
+            requestText = await StreamUtil.decode(request);
         }
         catch (error) {
-            sendError(response, 400, "unable to parse request JSON", error);
+            sendError(response, 400, "unable to decode request text", error);
             return;
         }
-    }
-    else if (contentType.toLowerCase().includes("text")) {
-        requestData = requestText;
-    }
-    else {
-        sendError(response, 400, "wrong content type", contentType);
-        return;
-    }
-    let responseData;
-    try {
-        responseData = await handler(requestData, response, request);
-    }
-    catch (error) {
-        sendError(response, 500, "internal server error", error);
-        return;
-    }
-    if (response.headersSent) {
-    }
-    else if (typeof responseData == "string") {
-        response.writeHead(200, CTTEXT);
-        response.end(responseData);
-    }
-    else if (responseData) {
-        response.writeHead(200, CTJSON);
-        response.end(JSON.stringify(responseData));
-    }
-    else {
-        sendError(response, 500, "internal server error", "no response data");
-    }
-}
-async function handleStatic(response, path) {
-    try {
-        const data = await NodeUtil.readFilePromise(path);
-        response.statusCode = 200;
-        response.end(data);
-    }
-    catch {
-        sendError(response, 404, "static not found", path);
-    }
-}
-function ensureSlash(path) {
-    if (path.endsWith("/")) {
-        return path;
-    }
-    return path + "/";
-}
-function startServer(port, ...specs) {
-    async function serverFunction(request, response) {
-        const url = new URL("http://" + request.headers.host + request.url);
-        for (const item of specs) {
-            const path = ensureSlash(url.pathname);
-            const route = ensureSlash(item.route);
-            if (path.startsWith(route)) {
-                if (item.handler) {
-                    await handleWith(request, response, item.handler);
-                }
-                else if (item.dir) {
-                    const rest = decodeURIComponent(url.pathname.slice(route.length));
-                    const path = item.dir + (rest || "index.html");
-                    await handleStatic(response, path);
-                }
+        let requestData;
+        const contentType = request.headers["content-type"];
+        if (contentType == null) {
+            if (requestText.length) {
+                sendError(response, 400, "content type missing for body", null);
                 return;
             }
         }
-        response.statusCode = 404;
-        response.end("not found");
+        else if (contentType.toLowerCase().includes("json")) {
+            try {
+                requestData = JSON.parse(requestText);
+            }
+            catch (error) {
+                sendError(response, 400, "unable to parse request JSON", error);
+                return;
+            }
+        }
+        else if (contentType.toLowerCase().includes("text")) {
+            requestData = requestText;
+        }
+        else {
+            sendError(response, 400, "wrong content type", contentType);
+            return;
+        }
+        let responseData;
+        try {
+            responseData = await handler(requestData, response, request);
+        }
+        catch (error) {
+            sendError(response, 500, "internal server error", error);
+            return;
+        }
+        if (response.headersSent) {
+        }
+        else if (typeof responseData == "string") {
+            response.writeHead(200, CTTEXT);
+            response.end(responseData);
+        }
+        else if (responseData) {
+            response.writeHead(200, CTJSON);
+            response.end(JSON.stringify(responseData));
+        }
+        else {
+            sendError(response, 500, "internal server error", "no response data");
+        }
     }
-    const server = NodeUtil.http.createServer(serverFunction);
-    server.listen(port, event => {
-        console.log("Server started at:");
-        console.log("localhost:" + port);
-    });
-}
+    async function handleStatic(response, path) {
+        try {
+            const data = await NodeUtil.readFile(path);
+            response.statusCode = 200;
+            response.end(data);
+        }
+        catch {
+            sendError(response, 404, "static not found", path);
+        }
+    }
+    function ensureSlash(path) {
+        if (path.endsWith("/")) {
+            return path;
+        }
+        return path + "/";
+    }
+    function startServer(port, ...specs) {
+        async function serve(request, response) {
+            const url = new URL("http://" + request.headers.host + request.url);
+            for (const item of specs) {
+                const path = ensureSlash(url.pathname);
+                const route = ensureSlash(item.route);
+                if (path.startsWith(route)) {
+                    if (item.handler) {
+                        await handleWith(request, response, item.handler);
+                    }
+                    else if (item.dir) {
+                        const rest = decodeURIComponent(url.pathname.slice(route.length));
+                        const path = item.dir + (rest || "index.html");
+                        await handleStatic(response, path);
+                    }
+                    return;
+                }
+            }
+            response.statusCode = 404;
+            response.end("not found");
+        }
+        const server = NodeUtil.http.createServer(serve);
+        server.listen(port, event => {
+            console.log("Server started at:");
+            console.log("localhost:" + port);
+        });
+    }
+    ServerUtil.startServer = startServer;
+})(ServerUtil || (ServerUtil = {}));
 var ImageMetadataUtil;
 (function (ImageMetadataUtil) {
     function extract(data, inflater) {
@@ -2105,7 +2079,7 @@ var DTHTTPAdapter;
     DTHTTPAdapter.generate = generate;
     function readInputImage(data) {
         if (data.inputMode == "path") {
-            const buffer = NodeUtil.readFileSync(data.inputImage);
+            const buffer = NodeUtil.fs.readFileSync(data.inputImage);
             return buffer.toString("base64");
         }
         return data.inputImage;
@@ -2337,7 +2311,7 @@ var DTCLIAdapter;
             }
             else {
                 inputPath = `${outputPath}.input.png`;
-                await NodeUtil.writeFilePromise(inputPath, Buffer.from(data.inputImage, "base64"));
+                await NodeUtil.writeFile(inputPath, Buffer.from(data.inputImage, "base64"));
             }
             args.push("--image", inputPath);
         }
@@ -2350,7 +2324,7 @@ var DTCLIAdapter;
         finally {
             if (inputPath && data.inputMode == "raw") {
                 try {
-                    await NodeUtil.removePromise(inputPath);
+                    await NodeUtil.remove(inputPath);
                 }
                 catch {
                 }
@@ -2362,7 +2336,7 @@ var DTCLIAdapter;
         const directory = NodeUtil.path.dirname(outputPath);
         const before = new Set();
         try {
-            for (const name of NodeUtil.readDirSync(directory)) {
+            for (const name of NodeUtil.fs.readdirSync(directory)) {
                 before.add(name);
             }
         }
@@ -2418,11 +2392,11 @@ var DTCLIAdapter;
                         return;
                     }
                     try {
-                        const images = paths.map(path => NodeUtil.readFileSync(path).toString("base64"));
+                        const images = paths.map(path => NodeUtil.fs.readFileSync(path).toString("base64"));
                         for (const path of paths) {
                             if (path != outputPath) {
                                 try {
-                                    NodeUtil.removeSync(path);
+                                    NodeUtil.fs.rmSync(path);
                                 }
                                 catch {
                                 }
@@ -2449,7 +2423,7 @@ var DTCLIAdapter;
         const base = NodeUtil.path.basename(outputPath);
         let names = [];
         try {
-            names = NodeUtil.readDirSync(directory);
+            names = NodeUtil.fs.readdirSync(directory);
         }
         catch {
             names = [];
@@ -2624,7 +2598,7 @@ var StabilityAdapter;
             throw new Error(`Stability API returned ${response.status}: ${errorText.substring(0, 500)}`);
         }
         const buffer = Buffer.from(await response.arrayBuffer());
-        await NodeUtil.writeFilePromise(outputPath, buffer);
+        await NodeUtil.writeFile(outputPath, buffer);
         return [buffer.toString("base64")];
     }
     StabilityAdapter.generate = generate;
@@ -2793,7 +2767,7 @@ var DIAdapter;
         if (images.length == 0) {
             throw new Error("DeepInfra returned no images");
         }
-        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
         return images;
     }
     DIAdapter.generate = generate;
@@ -2917,7 +2891,7 @@ var ReplicateAdapter;
         if (images.length == 0) {
             throw new Error("Replicate returned no images");
         }
-        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
         return images;
     }
     ReplicateAdapter.generate = generate;
@@ -2931,7 +2905,7 @@ var ReplicateAdapter;
         }
         const host = params.APIHost || defaultAPIHost;
         const model = params.model || defaultUpscaleModel;
-        const image = NodeUtil.readFileSync(inputPath).toString("base64");
+        const image = NodeUtil.fs.readFileSync(inputPath).toString("base64");
         const input = { image: `data:${getMime(image)};base64,${image}` };
         const prediction = await createPrediction(host, params.APIKey, model, input, null);
         const output = await waitForPrediction(host, params.APIKey, prediction, null);
@@ -2940,7 +2914,7 @@ var ReplicateAdapter;
             throw new Error("Replicate returned no images");
         }
         const buffer = await downloadImage(urls[0], params.APIKey, null);
-        await NodeUtil.writeFilePromise(outputPath, buffer);
+        await NodeUtil.writeFile(outputPath, buffer);
         if (onProgress) {
             onProgress(100);
         }
@@ -3171,7 +3145,7 @@ var ESRGANAdapter;
     async function listModels(params) {
         const result = [];
         try {
-            for (const name of NodeUtil.readDirSync(getModelsPath(params))) {
+            for (const name of NodeUtil.fs.readdirSync(getModelsPath(params))) {
                 if (name.endsWith(".param")) {
                     result.push(name.substring(0, name.length - ".param".length));
                 }
@@ -3190,7 +3164,7 @@ var ESRGANAdapter;
             "-m", getModelsPath(params),
             "-n", params.model
         ], onProgress);
-        const buffer = NodeUtil.readFileSync(outputPath);
+        const buffer = NodeUtil.fs.readFileSync(outputPath);
         return buffer.toString("base64");
     }
     ESRGANAdapter.upscale = upscale;
@@ -3263,7 +3237,7 @@ var ESRGANAdapter;
     }
     function hasModelFiles(path) {
         try {
-            for (const name of NodeUtil.readDirSync(path)) {
+            for (const name of NodeUtil.fs.readdirSync(path)) {
                 if (name.endsWith(".param")) {
                     return true;
                 }
@@ -4154,10 +4128,19 @@ var SettingsUtil;
     const configDir = NodeUtil.getPath(SettingsUtil.homePath, ".config", "think-tank");
     const configPath = NodeUtil.getPath(configDir, "locations.json");
     function getLocation(local) {
-        const locations = FileUtil.readJSONSync(configPath) ?? {};
+        const locations = readJSONSync(configPath) ?? {};
         return resolveLocation(locations, local);
     }
     SettingsUtil.getLocation = getLocation;
+    function readJSONSync(path) {
+        try {
+            return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
+        }
+        catch {
+            console.warn(`unable to read ${path}`);
+        }
+        return null;
+    }
     function resolveLocation(locations, local) {
         const headParts = local.split(/(\/)/);
         const tailParts = [];
@@ -4295,15 +4278,15 @@ var ThumbnailUtil;
     let command = null;
     let resizeCommand = null;
     async function detectCommand() {
-        if (await NodeUtil.executeProcess("sips", "", "--help")) {
+        if (await NodeUtil.executeProcess("sips", ["--help"], "")) {
             command = `sips -Z ${ThumbnailUtil.size} -s format jpeg {{input}} --out {{output}}`;
             resizeCommand = `sips -z {{height}} {{width}} {{input}} --out {{output}}`;
         }
-        else if (await NodeUtil.executeProcess("ffmpeg", "", "-version")) {
+        else if (await NodeUtil.executeProcess("ffmpeg", ["-version"], "")) {
             command = `ffmpeg -y -i {{input}} -vf scale=${ThumbnailUtil.size}:${ThumbnailUtil.size}:force_original_aspect_ratio=decrease {{output}}`;
             resizeCommand = `ffmpeg -y -i {{input}} -vf scale={{width}}:{{height}} {{output}}`;
         }
-        else if (await NodeUtil.executeProcess("magick", "", "-version")) {
+        else if (await NodeUtil.executeProcess("magick", ["-version"], "")) {
             command = `magick {{input}} -resize ${ThumbnailUtil.size}x${ThumbnailUtil.size} {{output}}`;
             resizeCommand = `magick {{input}} -resize {{width}}x{{height}}! {{output}}`;
         }
@@ -4337,7 +4320,7 @@ var ThumbnailUtil;
             }
             args.push(arg);
         }
-        return NodeUtil.executeProcess(args[0], "", ...args.slice(1));
+        return NodeUtil.executeProcess(args[0], args.slice(1), "");
     }
 })(ThumbnailUtil || (ThumbnailUtil = {}));
 let serverPort = DEFAULT_SERVER_PORT;
@@ -4358,14 +4341,14 @@ const targetBaseURL = `http://127.0.0.1:${targetPort}`;
 async function initialize() {
     await ThumbnailUtil.detectCommand();
     try {
-        NodeUtil.makeDirSync(resultsPath, { recursive: true });
+        NodeUtil.fs.mkdirSync(resultsPath, { recursive: true });
     }
     catch (e) {
     }
     if (!NodeUtil.fs.existsSync(settingsFilePath)) {
         try {
-            const defaults = NodeUtil.readFileSync(defaultsFilePath, ENCODING);
-            NodeUtil.writeFileSync(settingsFilePath, defaults, ENCODING);
+            const defaults = NodeUtil.fs.readFileSync(defaultsFilePath, ENCODING);
+            NodeUtil.fs.writeFileSync(settingsFilePath, defaults, ENCODING);
         }
         catch (e) {
             console.error('Failed to initialize settings:', e);
@@ -4375,7 +4358,7 @@ async function initialize() {
 function getProjectPath(project) {
     const path = `${resultsPath}/${project}`;
     if (!NodeUtil.fs.existsSync(path)) {
-        NodeUtil.makeDirSync(path, { recursive: true });
+        NodeUtil.fs.mkdirSync(path, { recursive: true });
     }
     return path;
 }
@@ -4448,6 +4431,26 @@ function formatImageIndex(index, digits) {
 function formatImageName(ID) {
     return `${formatImageIndex(ID, IMAGE_DIGITS)}${IMAGE_SUFFIX}?${Math.floor(Math.random() * 100000).toString().padStart(5, '0')}`;
 }
+function readJSONSync(path) {
+    try {
+        return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
+    }
+    catch {
+        console.warn(`unable to read ${path}`);
+    }
+    return null;
+}
+function writeJSONSync(path, data) {
+    writeTextSync(path, JSON.stringify(data, null, "\t"));
+}
+function writeTextSync(path, content) {
+    try {
+        NodeUtil.fs.writeFileSync(path, content, ENCODING);
+    }
+    catch {
+        console.error(`unable to write ${path}`);
+    }
+}
 async function listUpscalers() {
     return ImageSRService.listModels({
         APIType: "resrgan",
@@ -4458,7 +4461,7 @@ async function listUpscalers() {
 }
 function readHistory(path) {
     if (NodeUtil.fs.existsSync(path)) {
-        return FileUtil.readJSONSync(path) ?? [];
+        return readJSONSync(path) ?? [];
     }
     return [];
 }
@@ -4477,7 +4480,7 @@ function writeHistory(path, history) {
         }
     }
     lines.push("]");
-    FileUtil.writeTextSync(path, lines.join("\n"));
+    writeTextSync(path, lines.join("\n"));
 }
 function flattenJSON(value) {
     const lines = JSON.stringify(value, null, "\t").split("\n");
@@ -4486,7 +4489,7 @@ function flattenJSON(value) {
 function readQueue() {
     const path = getQueueFilePath();
     if (NodeUtil.fs.existsSync(path)) {
-        return FileUtil.readJSONSync(path) ?? [];
+        return readJSONSync(path) ?? [];
     }
     return [];
 }
@@ -4528,7 +4531,7 @@ function getNextID(project, history) {
 }
 function readFileNames(project) {
     try {
-        return NodeUtil.readDirSync(getProjectPath(project));
+        return NodeUtil.fs.readdirSync(getProjectPath(project));
     }
     catch (e) {
         return [];
@@ -4602,7 +4605,7 @@ async function appendJobs(jobs) {
     try {
         const queue = readQueue();
         queue.push(...jobs);
-        FileUtil.writeJSONSync(path, queue);
+        writeJSONSync(path, queue);
     }
     finally {
         lock.release();
@@ -4612,7 +4615,7 @@ async function removeJobs(keep) {
     const path = getQueueFilePath();
     const lock = await FileUtil.lock(path);
     try {
-        FileUtil.writeJSONSync(path, readQueue().filter(keep));
+        writeJSONSync(path, readQueue().filter(keep));
     }
     finally {
         lock.release();
@@ -4637,7 +4640,7 @@ async function removeJobIDs(project, IDs) {
             delete job.ID;
             result.push(job);
         }
-        FileUtil.writeJSONSync(path, result);
+        writeJSONSync(path, result);
     }
     finally {
         lock.release();
@@ -4653,7 +4656,7 @@ async function renameJobs(from, to) {
                 job.project = to;
             }
         }
-        FileUtil.writeJSONSync(path, queue);
+        writeJSONSync(path, queue);
     }
     finally {
         lock.release();
@@ -4662,7 +4665,7 @@ async function renameJobs(from, to) {
 function saveImage(project, ID, base64Data) {
     const buffer = Buffer.from(base64Data, 'base64');
     const path = getImageFilePath(project, ID);
-    NodeUtil.writeFileSync(path, buffer);
+    NodeUtil.fs.writeFileSync(path, buffer);
     return formatImageName(ID);
 }
 async function saveThumbnail(project, fileName) {
@@ -4680,7 +4683,7 @@ async function saveThumbnail(project, fileName) {
 }
 function removeProjectFile(project, fileName) {
     try {
-        NodeUtil.removeSync(`${getProjectPath(project)}/${fileName}`);
+        NodeUtil.fs.rmSync(`${getProjectPath(project)}/${fileName}`);
     }
     catch (e) {
     }
@@ -4746,11 +4749,11 @@ function getProject(requestData) {
 }
 function readSettings() {
     try {
-        return JSON.parse(NodeUtil.readFileSync(settingsFilePath, ENCODING));
+        return JSON.parse(NodeUtil.fs.readFileSync(settingsFilePath, ENCODING));
     }
     catch (e) {
         try {
-            return JSON.parse(NodeUtil.readFileSync(defaultsFilePath, ENCODING));
+            return JSON.parse(NodeUtil.fs.readFileSync(defaultsFilePath, ENCODING));
         }
         catch (e2) {
             return {};
@@ -4928,7 +4931,7 @@ function getJobIDs(job) {
 function getGenerationSettings() {
     const result = { mode: 'CLI', modelsFolder: DRAWTHINGS_MODELS, tool: 'draw-things-cli', APIKey: '' };
     try {
-        const content = NodeUtil.readFileSync(settingsFilePath, ENCODING);
+        const content = NodeUtil.fs.readFileSync(settingsFilePath, ENCODING);
         const settings = JSON.parse(content);
         result.mode = settings.generationMode || result.mode;
         result.tool = settings.drawThingsTool || result.tool;
@@ -4972,13 +4975,13 @@ async function upscaleImage(taskData, outputPath, onProgress) {
             await ThumbnailUtil.resizeImage(outputPath, resizedPath, width, height);
             if (NodeUtil.fs.existsSync(resizedPath)) {
                 NodeUtil.fs.renameSync(resizedPath, outputPath);
-                return Buffer.from(NodeUtil.readFileSync(outputPath)).toString("base64");
+                return Buffer.from(NodeUtil.fs.readFileSync(outputPath)).toString("base64");
             }
         }
         finally {
             if (NodeUtil.fs.existsSync(resizedPath)) {
                 try {
-                    NodeUtil.removeSync(resizedPath);
+                    NodeUtil.fs.rmSync(resizedPath);
                 }
                 catch (e) {
                 }
@@ -4990,20 +4993,20 @@ async function upscaleImage(taskData, outputPath, onProgress) {
 async function readPixelImage(path) {
     const inflate = (data) => NodeUtil.zlib.inflateSync(data);
     try {
-        return PNGCodec.decode(NodeUtil.readFileSync(path), inflate);
+        return PNGCodec.decode(NodeUtil.fs.readFileSync(path), inflate);
     }
     catch (error) {
         const convertedPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `prisms-convert-${Math.floor(Math.random() * 1000000000)}.png`);
-        await NodeUtil.executeProcess("sips", "", "-s", "format", "png", path, "--out", convertedPath);
+        await NodeUtil.executeProcess("sips", ["-s", "format", "png", path, "--out", convertedPath], "");
         try {
             if (NodeUtil.fs.existsSync(convertedPath) == false) {
                 throw error;
             }
-            return PNGCodec.decode(NodeUtil.readFileSync(convertedPath), inflate);
+            return PNGCodec.decode(NodeUtil.fs.readFileSync(convertedPath), inflate);
         }
         finally {
             try {
-                NodeUtil.removeSync(convertedPath);
+                NodeUtil.fs.rmSync(convertedPath);
             }
             catch (e) {
             }
@@ -5052,7 +5055,7 @@ async function generateSpecialImage(project, ID, taskData, signal, onProgress) {
     let imageBase64 = null;
     if (taskData.type === 'correct') {
         console.log('Correcting colours...');
-        NodeUtil.copySync(getSourceFilePath(taskData.sourceImage), outputPath);
+        NodeUtil.fs.cpSync(getSourceFilePath(taskData.sourceImage), outputPath);
     }
     else {
         console.log('Upscaling...');
@@ -5084,7 +5087,7 @@ async function generateImage(project, ID, taskData, signal, onProgress) {
     if (images.length == 0 || signal?.aborted) {
         return [];
     }
-    await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+    await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
     return [await finalizeImage(project, ID, outputPath, images[0], taskData, startTime)];
 }
 async function generateImages(project, IDs, taskData, signal, onProgress) {
@@ -5186,7 +5189,7 @@ async function executeQueue() {
                     return;
                 }
                 job = queue.shift();
-                FileUtil.writeJSONSync(path, queue);
+                writeJSONSync(path, queue);
             }
             finally {
                 lock.release();
@@ -5726,7 +5729,7 @@ async function handleClearHistory(requestData, response) {
         removeEntryImage(project, item);
     }
     try {
-        NodeUtil.removeSync(getHistoryFilePath(project));
+        NodeUtil.fs.rmSync(getHistoryFilePath(project));
     }
     catch (e) {
     }
@@ -5739,7 +5742,7 @@ async function handleSettings(requestData, response) {
 async function handlePresets(requestData, response) {
     const lock = await FileUtil.lock(settingsFilePath);
     try {
-        const settings = FileUtil.readJSONSync(settingsFilePath) || {};
+        const settings = readJSONSync(settingsFilePath) || {};
         const presets = settings.presets || {};
         let changed = false;
         for (const group in requestData) {
@@ -5754,7 +5757,7 @@ async function handlePresets(requestData, response) {
         }
         if (changed) {
             settings.presets = presets;
-            FileUtil.writeJSONSync(settingsFilePath, settings);
+            writeJSONSync(settingsFilePath, settings);
         }
         return presets;
     }
@@ -5763,5 +5766,5 @@ async function handlePresets(requestData, response) {
     }
 }
 start()
-    .then(() => startServer(serverPort, { route: "/api/generate", handler: handleGenerate }, { route: "/api/get-history", handler: handleGetHistory }, { route: "/api/get-task-states", handler: handleGetTaskStates }, { route: "/api/get-projects", handler: handleGetProjects }, { route: "/api/create-project", handler: handleCreateProject }, { route: "/api/reindex-project", handler: handleReindexProject }, { route: "/api/rename-project", handler: handleRenameProject }, { route: "/api/assign-params", handler: handleAssignParams }, { route: "/api/upscalers", handler: handleUpscalers }, { route: "/api/import", handler: handleImportImages }, { route: "/api/move-gen-prev", handler: handleMoveGenPrev }, { route: "/api/move-gen-next", handler: handleMoveGenNext }, { route: "/api/move-gens", handler: handleMoveGens }, { route: "/api/remove-gen", handler: handleRemoveGen }, { route: "/api/remove-gens", handler: handleRemoveGens }, { route: "/api/clear-history", handler: handleClearHistory }, { route: "/api/settings", handler: handleSettings }, { route: "/api/presets", handler: handlePresets }, { route: "/ui/results", dir: resultsPath + "/" }, { route: "/ui/", dir: `./web/prisms-ui/` }))
+    .then(() => ServerUtil.startServer(serverPort, { route: "/api/generate", handler: handleGenerate }, { route: "/api/get-history", handler: handleGetHistory }, { route: "/api/get-task-states", handler: handleGetTaskStates }, { route: "/api/get-projects", handler: handleGetProjects }, { route: "/api/create-project", handler: handleCreateProject }, { route: "/api/reindex-project", handler: handleReindexProject }, { route: "/api/rename-project", handler: handleRenameProject }, { route: "/api/assign-params", handler: handleAssignParams }, { route: "/api/upscalers", handler: handleUpscalers }, { route: "/api/import", handler: handleImportImages }, { route: "/api/move-gen-prev", handler: handleMoveGenPrev }, { route: "/api/move-gen-next", handler: handleMoveGenNext }, { route: "/api/move-gens", handler: handleMoveGens }, { route: "/api/remove-gen", handler: handleRemoveGen }, { route: "/api/remove-gens", handler: handleRemoveGens }, { route: "/api/clear-history", handler: handleClearHistory }, { route: "/api/settings", handler: handleSettings }, { route: "/api/presets", handler: handlePresets }, { route: "/ui/results", dir: resultsPath + "/" }, { route: "/ui/", dir: `./web/prisms-ui/` }))
     .catch(error => console.error('Startup failed:', error));

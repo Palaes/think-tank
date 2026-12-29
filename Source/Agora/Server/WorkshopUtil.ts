@@ -286,7 +286,7 @@ namespace WorkshopUtil {
 
 	// Drops the schedule with the given id, reporting whether it was there.
 	export async function removeSchedule(id: string): Promise<boolean> {
-		const lock = await Mutex.lock("WorkshopSchedules");
+		const lock = await FileUtil.lock("WorkshopSchedules");
 		try {
 			const settings = await ChatUtil.readGlobalSettings();
 			if (id in settings.workshop.schedules == false) {
@@ -303,11 +303,13 @@ namespace WorkshopUtil {
 	}
 
 	function nextRound(): string {
-		return DateUtil.formatWhen({ time: DateUtil.nextMinute(Date.now()), hasTime: true });
+		const now = Date.now();
+		const next = now - now % 60000 + 60000;
+		return DateUtil.toLocalWhen(next, true);
 	}
 
 	async function setSchedule(id: string, schedule: WorkshopSchedule): Promise<void> {
-		const lock = await Mutex.lock("WorkshopSchedules");
+		const lock = await FileUtil.lock("WorkshopSchedules");
 		try {
 			const settings = await ChatUtil.readGlobalSettings();
 			if (id in settings.workshop.schedules && schedule.repeat) {
@@ -323,7 +325,7 @@ namespace WorkshopUtil {
 
 	async function startScheduler(): Promise<void> {
 		const settings = await ChatUtil.readGlobalSettings();
-		setTimeout(tick, DateUtil.durationMillis(settings.workshop.interval) ?? 60000);
+		setTimeout(tick, scheduleMillis(settings.workshop.interval) ?? 60000);
 	}
 
 	// Re-arms only after a run, so long wakeups delay instead of pile up.
@@ -343,12 +345,12 @@ namespace WorkshopUtil {
 			console.error(error);
 		}
 		const settings = await ChatUtil.readGlobalSettings();
-		setTimeout(tick, DateUtil.durationMillis(settings.workshop.interval) ?? 60000);
+		setTimeout(tick, scheduleMillis(settings.workshop.interval) ?? 60000);
 	}
 
 	// Removes the due schedules, repeating or dropping them.
 	async function takeDueSchedules(now: number): Promise<WorkshopSchedule[]> {
-		const lock = await Mutex.lock("WorkshopSchedules");
+		const lock = await FileUtil.lock("WorkshopSchedules");
 		try {
 			const settings = await ChatUtil.readGlobalSettings();
 			const schedules = { ...settings.workshop.schedules };
@@ -356,14 +358,14 @@ namespace WorkshopUtil {
 			let changed = false;
 			for (const id in schedules) {
 				const schedule = schedules[id];
-				const time = DateUtil.whenTime(schedule.next);
+				const time = DateUtil.parseAbsolute(now, schedule.next);
 				if (time == null || now < time) {
 					continue;
 				}
 				due.push(schedule);
 				changed = true;
 				if (schedule.repeat) {
-					schedules[id] = { ...schedule, next: DateUtil.advanceWhen(schedule.next, schedule.repeat, now) };
+					schedules[id] = { ...schedule, next: advanceWhen(schedule.next, schedule.repeat, now) };
 				} else {
 					schedules[id] = null;
 				}
@@ -387,5 +389,46 @@ namespace WorkshopUtil {
 			return true;
 		}
 		return group.enabled == true;
+	}
+
+	function scheduleMillis(value: string): number {
+		const delta = DateUtil.parseDelta(value);
+		if (delta == null || delta.months) {
+			return null;
+		}
+		return delta.days * 86400000 + delta.seconds * 1000;
+	}
+
+	function advanceWhen(value: string, repeat: string, now: number): string {
+		const delta = DateUtil.parseDelta(repeat);
+		if (delta == null) {
+			return value;
+		}
+		const start = DateUtil.parseAbsolute(now, value);
+		if (start == null) {
+			return value;
+		}
+		let passed = 1;
+		if (delta.months == 0) {
+			const step = delta.days * 86400000 + delta.seconds * 1000;
+			if (step == 0) {
+				return value;
+			}
+			passed = Math.floor((now - start) / step) + 1;
+		} else {
+			while (DateUtil.stepDate(start, scaledDelta(delta, passed + 1)) <= now) {
+				++passed;
+			}
+		}
+		const next = DateUtil.stepDate(start, scaledDelta(delta, passed));
+		return DateUtil.toLocalWhen(next, true);
+	}
+
+	function scaledDelta(delta: DateUtil.Delta, count: number): DateUtil.Delta {
+		return {
+			months: delta.months * count,
+			days: delta.days * count,
+			seconds: delta.seconds * count
+		};
 	}
 }

@@ -107,7 +107,7 @@ namespace StabilityAdapter {
 			throw new Error(`Stability API returned ${response.status}: ${errorText.substring(0, 500)}`);
 		}
 		const buffer = Buffer.from(await response.arrayBuffer());
-		await NodeUtil.writeFilePromise(outputPath, buffer);
+		await NodeUtil.writeFile(outputPath, buffer);
 		return [ buffer.toString("base64") ];
 	}
 

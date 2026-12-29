@@ -10,13 +10,13 @@ namespace ThumbnailUtil {
 	let resizeCommand: string = null;
 
 	export async function detectCommand(): Promise<void> {
-		if (await NodeUtil.executeProcess("sips", "", "--help")) {
+		if (await NodeUtil.executeProcess("sips", [ "--help" ], "")) {
 			command = `sips -Z ${size} -s format jpeg {{input}} --out {{output}}`;
 			resizeCommand = `sips -z {{height}} {{width}} {{input}} --out {{output}}`;
-		} else if (await NodeUtil.executeProcess("ffmpeg", "", "-version")) {
+		} else if (await NodeUtil.executeProcess("ffmpeg", [ "-version" ], "")) {
 			command = `ffmpeg -y -i {{input}} -vf scale=${size}:${size}:force_original_aspect_ratio=decrease {{output}}`;
 			resizeCommand = `ffmpeg -y -i {{input}} -vf scale={{width}}:{{height}} {{output}}`;
-		} else if (await NodeUtil.executeProcess("magick", "", "-version")) {
+		} else if (await NodeUtil.executeProcess("magick", [ "-version" ], "")) {
 			command = `magick {{input}} -resize ${size}x${size} {{output}}`;
 			resizeCommand = `magick {{input}} -resize {{width}}x{{height}}! {{output}}`;
 		}
@@ -50,6 +50,6 @@ namespace ThumbnailUtil {
 			}
 			args.push(arg);
 		}
-		return NodeUtil.executeProcess(args[0], "", ...args.slice(1));
+		return NodeUtil.executeProcess(args[0], args.slice(1), "");
 	}
 }

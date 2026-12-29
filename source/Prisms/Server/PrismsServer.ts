@@ -41,15 +41,15 @@ async function initialize(): Promise<void> {
 	await ThumbnailUtil.detectCommand();
 
 	try {
-		NodeUtil.makeDirSync(resultsPath, { recursive: true });
+		NodeUtil.fs.mkdirSync(resultsPath, { recursive: true });
 	} catch (e) {
 		// Directory may already exist
 	}
 
 	if (!NodeUtil.fs.existsSync(settingsFilePath)) {
 		try {
-			const defaults = NodeUtil.readFileSync(defaultsFilePath, ENCODING);
-			NodeUtil.writeFileSync(settingsFilePath, defaults, ENCODING);
+			const defaults = NodeUtil.fs.readFileSync(defaultsFilePath, ENCODING);
+			NodeUtil.fs.writeFileSync(settingsFilePath, defaults, ENCODING);
 		} catch (e) {
 			console.error('Failed to initialize settings:', e);
 		}
@@ -59,7 +59,7 @@ async function initialize(): Promise<void> {
 function getProjectPath(project: string): string {
 	const path = `${resultsPath}/${project}`;
 	if (!NodeUtil.fs.existsSync(path)) {
-		NodeUtil.makeDirSync(path, { recursive: true });
+		NodeUtil.fs.mkdirSync(path, { recursive: true });
 	}
 	return path;
 }
@@ -150,6 +150,27 @@ function formatImageName(ID: number): string {
 	return `${formatImageIndex(ID, IMAGE_DIGITS)}${IMAGE_SUFFIX}?${Math.floor(Math.random() * 100000).toString().padStart(5, '0')}`;
 }
 
+function readJSONSync(path: string): any {
+	try {
+		return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
+	} catch {
+		console.warn(`unable to read ${path}`);
+	}
+	return null;
+}
+
+function writeJSONSync(path: string, data: any): void {
+	writeTextSync(path, JSON.stringify(data, null, "\t"));
+}
+
+function writeTextSync(path: string, content: string): void {
+	try {
+		NodeUtil.fs.writeFileSync(path, content, ENCODING);
+	} catch {
+		console.error(`unable to write ${path}`);
+	}
+}
+
 async function listUpscalers(): Promise<string[]> {
 	return ImageSRService.listModels({
 		APIType: "resrgan",
@@ -161,7 +182,7 @@ async function listUpscalers(): Promise<string[]> {
 
 function readHistory(path: string): ServerGenData[] {
 	if (NodeUtil.fs.existsSync(path)) {
-		return FileUtil.readJSONSync(path) ?? [];
+		return readJSONSync(path) ?? [];
 	}
 	return [];
 }
@@ -182,7 +203,7 @@ function writeHistory(path: string, history: ServerGenData[]): void {
 		}
 	}
 	lines.push("]");
-	FileUtil.writeTextSync(path, lines.join("\n"));
+	writeTextSync(path, lines.join("\n"));
 }
 
 // Pretty printed JSON folded back onto a single line.
@@ -194,7 +215,7 @@ function flattenJSON(value: any): string {
 function readQueue(): GenJob[] {
 	const path = getQueueFilePath();
 	if (NodeUtil.fs.existsSync(path)) {
-		return FileUtil.readJSONSync(path) ?? [];
+		return readJSONSync(path) ?? [];
 	}
 	return [];
 }
@@ -239,7 +260,7 @@ function getNextID(project: string, history: ServerGenData[]): number {
 
 function readFileNames(project: string): string[] {
 	try {
-		return NodeUtil.readDirSync(getProjectPath(project));
+		return NodeUtil.fs.readdirSync(getProjectPath(project));
 	} catch (e) {
 		return [];
 	}
@@ -316,7 +337,7 @@ async function appendJobs(jobs: GenJob[]): Promise<void> {
 	try {
 		const queue = readQueue();
 		queue.push(...jobs);
-		FileUtil.writeJSONSync(path, queue);
+		writeJSONSync(path, queue);
 	} finally {
 		lock.release();
 	}
@@ -327,7 +348,7 @@ async function removeJobs(keep: (job: GenJob) => boolean): Promise<void> {
 	const path = getQueueFilePath();
 	const lock = await FileUtil.lock(path);
 	try {
-		FileUtil.writeJSONSync(path, readQueue().filter(keep));
+		writeJSONSync(path, readQueue().filter(keep));
 	} finally {
 		lock.release();
 	}
@@ -352,7 +373,7 @@ async function removeJobIDs(project: string, IDs: Set<number>): Promise<void> {
 			delete job.ID;
 			result.push(job);
 		}
-		FileUtil.writeJSONSync(path, result);
+		writeJSONSync(path, result);
 	} finally {
 		lock.release();
 	}
@@ -369,7 +390,7 @@ async function renameJobs(from: string, to: string): Promise<void> {
 				job.project = to;
 			}
 		}
-		FileUtil.writeJSONSync(path, queue);
+		writeJSONSync(path, queue);
 	} finally {
 		lock.release();
 	}
@@ -378,7 +399,7 @@ async function renameJobs(from: string, to: string): Promise<void> {
 function saveImage(project: string, ID: number, base64Data: string): string {
 	const buffer = Buffer.from(base64Data, 'base64');
 	const path = getImageFilePath(project, ID);
-	NodeUtil.writeFileSync(path, buffer);
+	NodeUtil.fs.writeFileSync(path, buffer);
 	return formatImageName(ID);
 }
 
@@ -399,7 +420,7 @@ async function saveThumbnail(project: string, fileName: string): Promise<void> {
 // Remove one file of a project, a missing one is not an error.
 function removeProjectFile(project: string, fileName: string): void {
 	try {
-		NodeUtil.removeSync(`${getProjectPath(project)}/${fileName}`);
+		NodeUtil.fs.rmSync(`${getProjectPath(project)}/${fileName}`);
 	} catch (e) {
 		// File may not exist
 	}
@@ -473,10 +494,10 @@ function getProject(requestData: any): string {
 
 function readSettings(): any {
 	try {
-		return JSON.parse(NodeUtil.readFileSync(settingsFilePath, ENCODING));
+		return JSON.parse(NodeUtil.fs.readFileSync(settingsFilePath, ENCODING));
 	} catch (e) {
 		try {
-			return JSON.parse(NodeUtil.readFileSync(defaultsFilePath, ENCODING));
+			return JSON.parse(NodeUtil.fs.readFileSync(defaultsFilePath, ENCODING));
 		} catch (e2) {
 			return {};
 		}
@@ -679,7 +700,7 @@ function getJobIDs(job: GenJob): number[] {
 function getGenerationSettings(): { mode: string, modelsFolder: string, tool: string, APIKey: string } {
 	const result = { mode: 'CLI', modelsFolder: DRAWTHINGS_MODELS, tool: 'draw-things-cli', APIKey: '' };
 	try {
-		const content = NodeUtil.readFileSync(settingsFilePath, ENCODING);
+		const content = NodeUtil.fs.readFileSync(settingsFilePath, ENCODING);
 		const settings = JSON.parse(content);
 		result.mode = settings.generationMode || result.mode;
 		result.tool = settings.drawThingsTool || result.tool;
@@ -726,12 +747,12 @@ async function upscaleImage(taskData: TaskData, outputPath: string, onProgress?:
 			await ThumbnailUtil.resizeImage(outputPath, resizedPath, width, height);
 			if (NodeUtil.fs.existsSync(resizedPath)) {
 				NodeUtil.fs.renameSync(resizedPath, outputPath);
-				return Buffer.from(NodeUtil.readFileSync(outputPath)).toString("base64");
+				return Buffer.from(NodeUtil.fs.readFileSync(outputPath)).toString("base64");
 			}
 		} finally {
 			if (NodeUtil.fs.existsSync(resizedPath)) {
 				try {
-					NodeUtil.removeSync(resizedPath);
+					NodeUtil.fs.rmSync(resizedPath);
 				} catch (e) {
 					// the scaler may have failed before writing anything
 				}
@@ -746,18 +767,18 @@ async function upscaleImage(taskData: TaskData, outputPath: string, onProgress?:
 async function readPixelImage(path: string): Promise<PixelImage> {
 	const inflate = (data: Uint8Array) => NodeUtil.zlib.inflateSync(data);
 	try {
-		return PNGCodec.decode(NodeUtil.readFileSync(path), inflate);
+		return PNGCodec.decode(NodeUtil.fs.readFileSync(path), inflate);
 	} catch (error) {
 		const convertedPath = NodeUtil.getPath(NodeUtil.os.tmpdir(), `prisms-convert-${Math.floor(Math.random() * 1000000000)}.png`);
-		await NodeUtil.executeProcess("sips", "", "-s", "format", "png", path, "--out", convertedPath);
+		await NodeUtil.executeProcess("sips", [ "-s", "format", "png", path, "--out", convertedPath ], "");
 		try {
 			if (NodeUtil.fs.existsSync(convertedPath) == false) {
 				throw error;
 			}
-			return PNGCodec.decode(NodeUtil.readFileSync(convertedPath), inflate);
+			return PNGCodec.decode(NodeUtil.fs.readFileSync(convertedPath), inflate);
 		} finally {
 			try {
-				NodeUtil.removeSync(convertedPath);
+				NodeUtil.fs.rmSync(convertedPath);
 			} catch (e) {
 				// sips may have failed before writing anything
 			}
@@ -813,7 +834,7 @@ async function generateSpecialImage(project: string, ID: number, taskData: TaskD
 	let imageBase64: string = null;
 	if (taskData.type === 'correct') {
 		console.log('Correcting colours...');
-		NodeUtil.copySync(getSourceFilePath(taskData.sourceImage), outputPath);
+		NodeUtil.fs.cpSync(getSourceFilePath(taskData.sourceImage), outputPath);
 	} else {
 		console.log('Upscaling...');
 		imageBase64 = await upscaleImage(taskData, outputPath, onProgress);
@@ -846,7 +867,7 @@ async function generateImage(project: string, ID: number, taskData: TaskData, si
 	if (images.length == 0 || signal?.aborted) {
 		return [];
 	}
-	await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+	await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
 	return [ await finalizeImage(project, ID, outputPath, images[0], taskData, startTime) ];
 }
 
@@ -953,7 +974,7 @@ async function executeQueue(): Promise<void> {
 				}
 				// take the head job off the queue
 				job = queue.shift();
-				FileUtil.writeJSONSync(path, queue);
+				writeJSONSync(path, queue);
 			} finally {
 				lock.release();
 			}
@@ -1544,7 +1565,7 @@ async function handleClearHistory(requestData: any, response: any): Promise<any>
 	}
 
 	try {
-		NodeUtil.removeSync(getHistoryFilePath(project));
+		NodeUtil.fs.rmSync(getHistoryFilePath(project));
 	} catch (e) {
 		// File may not exist
 	}
@@ -1561,7 +1582,7 @@ async function handleSettings(requestData: any, response: any): Promise<Settings
 async function handlePresets(requestData: any, response: any): Promise<any> {
 	const lock = await FileUtil.lock(settingsFilePath);
 	try {
-		const settings = FileUtil.readJSONSync(settingsFilePath) || {};
+		const settings = readJSONSync(settingsFilePath) || {};
 		const presets = settings.presets || {};
 		let changed = false;
 		for (const group in requestData) {
@@ -1576,7 +1597,7 @@ async function handlePresets(requestData: any, response: any): Promise<any> {
 		}
 		if (changed) {
 			settings.presets = presets;
-			FileUtil.writeJSONSync(settingsFilePath, settings);
+			writeJSONSync(settingsFilePath, settings);
 		}
 		return presets;
 	} finally {
@@ -1585,7 +1606,7 @@ async function handlePresets(requestData: any, response: any): Promise<any> {
 }
 
 start()
-	.then(() => startServer(
+	.then(() => ServerUtil.startServer(
 		serverPort,
 		{ route: "/api/generate", handler: handleGenerate },
 		{ route: "/api/get-history", handler: handleGetHistory },

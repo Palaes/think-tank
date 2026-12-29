@@ -242,7 +242,7 @@ for (let i = 0; i < process.argv.length; ++i) {
 }
 
 AgoraUtil.initialize();
-startServer(
+ServerUtil.startServer(
 	agoraPort,
 	{ route: "/api/arks", handler: AgoraServer.handleArks },
 	{ route: "/api/models", handler: AgoraServer.handleModels },

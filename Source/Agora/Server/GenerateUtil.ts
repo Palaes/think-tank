@@ -3,6 +3,7 @@
 /// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
 /// <reference path="../../Common/TextUtil.ts" />
+/// <reference path="../../Common/ParseUtil.ts" />
 
 /// <reference path="../../Adapter/ChatAdapter.ts" />
 /// <reference path="../../Adapter/ChatService.ts" />
@@ -112,7 +113,7 @@ namespace GenerateUtil {
 
 	export async function generateRaw(params: CombinedParams, model: ModelParams, context: ChatMessage[], speak = false): Promise<string> {
 		const handler = params.handler;
-		const speechHandler: FetchHandler = {
+		const speechHandler: ChatService.Handler = {
 			controller: handler.controller,
 			checkAbort: handler.checkAbort,
 			onChunk: handler.onChunk,
@@ -242,7 +243,7 @@ namespace GenerateUtil {
 				values[field.name] = field.value;
 			}
 		}
-		const remainder = TextUtil.parseLineFields(response, values);
+		const remainder = ParseUtil.parseLineFields(response, values);
 		const result = {};
 		for (const key in fields) {
 			const field = fields[key];

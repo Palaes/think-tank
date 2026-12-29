@@ -344,7 +344,7 @@ namespace MemoryUtil {
 	async function addMemoryEntry(arkName: string, name: string, content: string, entry: MemoryEntry): Promise<void> {
 		// write memory file
 		const memoriesPath = NodeUtil.getPath(arksPath, arkName, "Memories");
-		await NodeUtil.makeDirPromise(memoriesPath, { recursive: true });
+		await NodeUtil.makeDir(memoriesPath, { recursive: true });
 		const memoryPath = NodeUtil.getPath(memoriesPath, `${name}.txt`);
 		await FileUtil.writeTextLocked(memoryPath, content);
 		// assign in catalogue
@@ -376,7 +376,7 @@ namespace MemoryUtil {
 		// remove memory file
 		try {
 			const path = NodeUtil.getPath(arksPath, arkName, "Memories", `${name}.txt`);
-			await NodeUtil.removePromise(path);
+			await NodeUtil.remove(path);
 		} catch {
 			// may not exist
 		}
@@ -411,7 +411,7 @@ namespace MemoryUtil {
 	}
 
 	export async function writeMemoryFile(arkName: string, name: string, content: string): Promise<string> {
-		await NodeUtil.makeDirPromise(NodeUtil.getPath(arksPath, arkName, "Memories"), { recursive: true });
+		await NodeUtil.makeDir(NodeUtil.getPath(arksPath, arkName, "Memories"), { recursive: true });
 		await FileUtil.writeTextLocked(memoryPath(arkName, name), content);
 		return content;
 	}

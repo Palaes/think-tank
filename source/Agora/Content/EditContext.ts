@@ -12,7 +12,7 @@ namespace EditContext {
 
 	export async function setContextEntry(chatID: string, index: number, entry: ContextEntry): Promise<ContextEntry[]> {
 		AgoraStreamer.abort(chatID);
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const params = entry == null ? null : await ParamsUtil.getCombinedParams(chatID, null);
 			const context = await ChatUtil.setContextEntry(chatID, index, entry);

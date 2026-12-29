@@ -2,7 +2,7 @@
 /// <reference path="../../Common/FileUtil.ts" />
 /// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
-/// <reference path="../../Common/TextUtil.ts" />
+/// <reference path="../../Common/ParseUtil.ts" />
 
 /// <reference path="../Server/LibraryUtil.ts" />
 /// <reference path="../Server/ChatUtil.ts" />
@@ -52,7 +52,7 @@ namespace TODOWorkshop {
 	}
 
 	export async function initialize(): Promise<void> {
-		await NodeUtil.makeDirPromise(TODOWorkshop.rootPath, { recursive: true });
+		await NodeUtil.makeDir(TODOWorkshop.rootPath, { recursive: true });
 		await SettingsUtil.ensure(TODOWorkshop.settingsPath, TODOWorkshop.defaultSettings);
 	}
 
@@ -93,7 +93,7 @@ Cancel a reminder:
 
 	export async function addAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {
 		const fields = { cat: "INBOX", due: null, repeat: null };
-		const text = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+		const text = ParseUtil.parseMetaFields((args ?? "").trim(), fields);
 		if (text) {
 			const category = fields.cat;
 			const due = fields.due ? TODOWorkshop.parseDue(fields.due) : null;
@@ -111,7 +111,7 @@ Cancel a reminder:
 
 	export async function listAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {
 		const fields = { cat: null };
-		const text = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+		const text = ParseUtil.parseMetaFields((args ?? "").trim(), fields);
 		const words = text.toLowerCase().split(/\s+/).filter(Boolean);
 		const names = fields.cat ? [ fields.cat ] : await TODOWorkshop.listCategories();
 		const blocks = [];
@@ -210,7 +210,7 @@ Cancel a reminder:
 
 	export async function remindAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {
 		const fields = { time: "1d", repeat: null };
-		const content = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+		const content = ParseUtil.parseMetaFields((args ?? "").trim(), fields);
 		const next = TODOWorkshop.parseDue(fields.time);
 		if (params.chatID && content && next) {
 			const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
@@ -288,7 +288,7 @@ Cancel a reminder:
 		if (target.chatID == null) {
 			return;
 		}
-		const lock = await Mutex.lock(target.chatID);
+		const lock = await FileUtil.lock(target.chatID);
 		try {
 			const params = await ParamsUtil.getCombinedParams(target.chatID, new AgoraStreamer(target.chatID, null));
 			await ProcessUtil.sendMessage(params, "env", "todo-report", target.notice + content, [], []);
@@ -357,7 +357,7 @@ Cancel a reminder:
 	}
 
 	export async function writeTodos(category: string, todos: TODOEntry[]): Promise<void> {
-		await NodeUtil.makeDirPromise(TODOWorkshop.rootPath, { recursive: true });
+		await NodeUtil.makeDir(TODOWorkshop.rootPath, { recursive: true });
 		const lines = [];
 		for (const todo of todos) {
 			lines.push(TODOWorkshop.formatTodo(todo));
@@ -370,7 +370,7 @@ Cancel a reminder:
 		const done = trimmed.startsWith("+ ");
 		if (done || trimmed.startsWith("- ")) {
 			const fields = { "@id": null, "@due": null, "@repeat": null };
-			const text = TextUtil.parseMetaFields(trimmed.slice(2), fields);
+			const text = ParseUtil.parseMetaFields(trimmed.slice(2), fields);
 			return { category, text: text.trim(), name: fields["@id"], due: fields["@due"], repeat: fields["@repeat"], done };
 		}
 		return null;
@@ -403,7 +403,7 @@ Cancel a reminder:
 
 	export function editTodo(todo: TODOEntry, parts: string[]): string {
 		const fields: { category?: string, due?: string, repeat?: string } = {};
-		const text = TextUtil.parseMetaFields(parts.join(" "), fields);
+		const text = ParseUtil.parseMetaFields(parts.join(" "), fields);
 		if (text) {
 			todo.text = text;
 		}
@@ -420,12 +420,21 @@ Cancel a reminder:
 	export async function repeatTodo(todo: TODOEntry): Promise<TODOEntry> {
 		const { year, month, day, padded } = await LibraryUtil.nextParts(TODOWorkshop.settingsPath);
 		const id = `${year}-${month}-${day}-${padded}`;
-		const due = DateUtil.advanceWhen(todo.due, todo.repeat, Date.now());
+		const due = advanceWhen(todo.due, todo.repeat, Date.now());
 		return { ...todo, name: id, due, done: false };
 	}
 
 	export function parseDue(value: string): string {
-		return DateUtil.formatWhen(DateUtil.parseWhen(value));
+		const delta = DateUtil.parseDelta(value);
+		if (delta) {
+			const time = DateUtil.stepDate(Date.now(), delta);
+			return DateUtil.toLocalWhen(time, delta.seconds != 0);
+		}
+		const time = DateUtil.parseAbsolute(Date.now(), value);
+		if (time == null) {
+			return null;
+		}
+		return DateUtil.toLocalWhen(time, value.includes(":"));
 	}
 
 	export function buildReminder(messages: string[]): string {
@@ -440,5 +449,38 @@ Cancel a reminder:
 		const reminder = TODOWorkshop.buildReminder(messages);
 		const parts = [ reminder, todos ];
 		return parts.filter(part => part).join("\n\n");
+	}
+
+	function advanceWhen(value: string, repeat: string, now: number): string {
+		const delta = DateUtil.parseDelta(repeat);
+		if (delta == null) {
+			return value;
+		}
+		const start = DateUtil.parseAbsolute(now, value);
+		if (start == null) {
+			return value;
+		}
+		let passed = 1;
+		if (delta.months == 0) {
+			const step = delta.days * 86400000 + delta.seconds * 1000;
+			if (step == 0) {
+				return value;
+			}
+			passed = Math.floor((now - start) / step) + 1;
+		} else {
+			while (DateUtil.stepDate(start, scaledDelta(delta, passed + 1)) <= now) {
+				++passed;
+			}
+		}
+		const next = DateUtil.stepDate(start, scaledDelta(delta, passed));
+		return DateUtil.toLocalWhen(next, true);
+	}
+
+	function scaledDelta(delta: DateUtil.Delta, count: number): DateUtil.Delta {
+		return {
+			months: delta.months * count,
+			days: delta.days * count,
+			seconds: delta.seconds * count
+		};
 	}
 }

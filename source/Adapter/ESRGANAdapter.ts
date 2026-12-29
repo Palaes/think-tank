@@ -5,7 +5,7 @@ namespace ESRGANAdapter {
 	export async function listModels(params: ImageSRParams): Promise<string[]> {
 		const result: string[] = [];
 		try {
-			for (const name of NodeUtil.readDirSync(getModelsPath(params))) {
+			for (const name of NodeUtil.fs.readdirSync(getModelsPath(params))) {
 				if (name.endsWith(".param")) {
 					result.push(name.substring(0, name.length - ".param".length));
 				}
@@ -24,7 +24,7 @@ namespace ESRGANAdapter {
 			"-m", getModelsPath(params),
 			"-n", params.model
 		], onProgress);
-		const buffer = NodeUtil.readFileSync(outputPath);
+		const buffer = NodeUtil.fs.readFileSync(outputPath);
 		return buffer.toString("base64");
 	}
 
@@ -102,7 +102,7 @@ namespace ESRGANAdapter {
 
 	function hasModelFiles(path: string): boolean {
 		try {
-			for (const name of NodeUtil.readDirSync(path)) {
+			for (const name of NodeUtil.fs.readdirSync(path)) {
 				if (name.endsWith(".param")) {
 					return true;
 				}

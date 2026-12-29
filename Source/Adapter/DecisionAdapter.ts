@@ -21,7 +21,7 @@ interface DecisionRequest {
 	fields: Dict<DecisionField>;
 	prompt?: string;
 	context?: ChatMessage[];
-	handler?: FetchHandler;
+	handler?: FetchUtil.Handler;
 }
 
 interface DecisionAdapter {

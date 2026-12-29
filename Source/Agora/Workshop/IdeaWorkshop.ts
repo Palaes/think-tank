@@ -3,6 +3,7 @@
 /// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
 /// <reference path="../../Common/TextUtil.ts" />
+/// <reference path="../../Common/ParseUtil.ts" />
 
 /// <reference path="../../Adapter/ChatAdapter.ts" />
 
@@ -144,11 +145,11 @@ namespace IdeaWorkshop {
 	}
 
 	export async function initialize(): Promise<void> {
-		await NodeUtil.makeDirPromise(IdeaWorkshop.rootPath, { recursive: true });
+		await NodeUtil.makeDir(IdeaWorkshop.rootPath, { recursive: true });
 		const settings: any = await SettingsUtil.ensure(IdeaWorkshop.settingsPath, IdeaWorkshop.defaultSettings);
 		delete settings.prompt;
 		await FileUtil.writeJSONLocked(IdeaWorkshop.settingsPath, settings);
-		await NodeUtil.makeDirPromise(IdeaWorkshop.inboxPath, { recursive: true });
+		await NodeUtil.makeDir(IdeaWorkshop.inboxPath, { recursive: true });
 		await syncInboxIndex();
 		await migrateDescriptions();
 		await migrateCatalogueIndexes();
@@ -176,7 +177,7 @@ namespace IdeaWorkshop {
 				continue;
 			}
 			try {
-				await NodeUtil.renamePromise(summary, description);
+				await NodeUtil.rename(summary, description);
 			} catch (error) {
 				console.warn(error);
 			}
@@ -363,7 +364,7 @@ Copy an INBOX item:
 	// Runs the same wakeup on demand, thinking with the ark of the current chat.
 	export async function updateAction(params: CombinedParams, entry: ContextEntry, args: string): Promise<ContextEntry> {
 		const fields = { sort: null, contemplate: null };
-		TextUtil.parseMetaFields((args ?? "").trim(), fields);
+		ParseUtil.parseMetaFields((args ?? "").trim(), fields);
 		const sort = IdeaWorkshop.parseCount(fields.sort);
 		const contemplate = IdeaWorkshop.parseCount(fields.contemplate);
 		const result = await IdeaWorkshop.runUpdate(params.idea, params.chatID, params.process.arkName, params.handler, true, sort, contemplate);
@@ -424,7 +425,7 @@ Copy an INBOX item:
 
 	async function transferAction(params: CombinedParams, args: string, removeSource: boolean): Promise<ContextEntry> {
 		const fields: Dict<string> = { from: null, to: null, item: null, name: null, entry: null };
-		TextUtil.parseMetaFields((args ?? "").trim(), fields);
+		ParseUtil.parseMetaFields((args ?? "").trim(), fields);
 		const command = removeSource ? "@idea-move" : "@idea-copy";
 		const from = (fields["from"] ?? fields["name"])?.trim();
 		const to = fields["to"]?.trim();
@@ -627,7 +628,7 @@ Copy an INBOX item:
 	async function removeOccurrence(occurrence: IdeaOccurrence): Promise<void> {
 		await LibraryUtil.removeEntry(IdeaWorkshop.ideaCataloguePath(occurrence.idea), occurrence.key);
 		try {
-			await NodeUtil.removePromise(IdeaWorkshop.entryPath(occurrence.idea, occurrence.key));
+			await NodeUtil.remove(IdeaWorkshop.entryPath(occurrence.idea, occurrence.key));
 		} catch {
 			// the file may be gone already
 		}
@@ -664,7 +665,7 @@ Copy an INBOX item:
 			for (const item of items) {
 				const result = await IdeaWorkshop.processInboxItem(streamed, item, infoHandler);
 				if (result.remove) {
-					await NodeUtil.removePromise(item.path);
+					await NodeUtil.remove(item.path);
 					deferred.delete(item.baseName);
 				} else {
 					await IdeaWorkshop.deferInboxItem(item.path);
@@ -728,7 +729,7 @@ Copy an INBOX item:
 			const current = settings.deferred ?? [];
 			const deferred = current.filter(entry => entry != baseName);
 			if (result.remove) {
-				await NodeUtil.removePromise(path);
+				await NodeUtil.remove(path);
 				if (result.selected.length) {
 					await IdeaWorkshop.regenerateSummaries(params, result.selected, null);
 				}
@@ -959,7 +960,7 @@ Copy an INBOX item:
 		const newKey = renameKey(entry, described.title);
 		if (newKey != key && Object.prototype.hasOwnProperty.call(entries, newKey) == false) {
 			try {
-				await NodeUtil.renamePromise(IdeaWorkshop.entryPath(clean, key), IdeaWorkshop.entryPath(clean, newKey));
+				await NodeUtil.rename(IdeaWorkshop.entryPath(clean, key), IdeaWorkshop.entryPath(clean, newKey));
 				delete entries[key];
 				entries[newKey] = result;
 				await IdeaWorkshop.writeCatalogue(clean, catalogue);
@@ -1179,7 +1180,7 @@ Copy an INBOX item:
 		}
 		const result = await GenerateUtil.generateRaw(params, model, context);
 		const fields = { Title: "Untitled", Short: "" };
-		const remainder = TextUtil.parseLineFields(result, fields);
+		const remainder = ParseUtil.parseLineFields(result, fields);
 		const title = IdeaWorkshop.resolveTitle(fields.Title);
 		const long = remainder.trim();
 		const short = fields.Short?.trim() || TextUtil.shortifyLineNicely(long.replace(/\s+/g, " "), 200);
@@ -1380,7 +1381,7 @@ Copy an INBOX item:
 			console.warn("no chat available for idea report");
 			return;
 		}
-		const lock = await Mutex.lock(target);
+		const lock = await FileUtil.lock(target);
 		try {
 			const handler = new AgoraStreamer(target, null);
 			const params = await ParamsUtil.getCombinedParams(target, handler);
@@ -1536,7 +1537,7 @@ Copy an INBOX item:
 		if (await FileUtil.exists(IdeaWorkshop.ideaPath(clean))) {
 			return null;
 		}
-		await NodeUtil.makeDirPromise(IdeaWorkshop.ideaPath(clean), { recursive: true });
+		await NodeUtil.makeDir(IdeaWorkshop.ideaPath(clean), { recursive: true });
 		const time = Date.now();
 		const catalogue: IdeaCatalogue = { created: time, lastIndex: 0, lastExcerptIndex: 0, lastNoteIndex: 0, entries: {} };
 		await FileUtil.writeJSONLocked(IdeaWorkshop.ideaCataloguePath(clean), catalogue);
@@ -1556,7 +1557,7 @@ Copy an INBOX item:
 		if (await FileUtil.exists(IdeaWorkshop.ideaPath(to))) {
 			return null;
 		}
-		await NodeUtil.renamePromise(IdeaWorkshop.ideaPath(from), IdeaWorkshop.ideaPath(to));
+		await NodeUtil.rename(IdeaWorkshop.ideaPath(from), IdeaWorkshop.ideaPath(to));
 		return to;
 	}
 
@@ -1579,7 +1580,7 @@ Copy an INBOX item:
 		if (Object.prototype.hasOwnProperty.call(catalogue.entries, newKey)) {
 			return null;
 		}
-		await NodeUtil.renamePromise(IdeaWorkshop.entryPath(clean, key), IdeaWorkshop.entryPath(clean, newKey));
+		await NodeUtil.rename(IdeaWorkshop.entryPath(clean, key), IdeaWorkshop.entryPath(clean, newKey));
 		catalogue.entries[newKey] = { ...entry, title: resolved };
 		delete catalogue.entries[key];
 		await IdeaWorkshop.writeCatalogue(clean, catalogue);
@@ -1592,7 +1593,7 @@ Copy an INBOX item:
 			return null;
 		}
 		try {
-			await NodeUtil.removePromise(IdeaWorkshop.ideaPath(clean), { recursive: true });
+			await NodeUtil.remove(IdeaWorkshop.ideaPath(clean), { recursive: true });
 		} catch {
 			// may not exist
 		}
@@ -1709,7 +1710,7 @@ Copy an INBOX item:
 			return null;
 		}
 		try {
-			await NodeUtil.removePromise(NodeUtil.getPath(IdeaWorkshop.inboxPath, clean));
+			await NodeUtil.remove(NodeUtil.getPath(IdeaWorkshop.inboxPath, clean));
 		} catch {
 			// may not exist
 		}
@@ -1861,7 +1862,7 @@ Copy an INBOX item:
 
 	export function parseNamedArgs(args: string): { name: string, rest: string } {
 		const fields: Dict<string> = { name: null };
-		let rest = TextUtil.parseMetaFields((args ?? "").trim(), fields);
+		let rest = ParseUtil.parseMetaFields((args ?? "").trim(), fields);
 		let name: string = fields["name"];
 		if (name == null) {
 			const match = rest.match(/^name=\s*(\S*)\s*([\s\S]*)$/);

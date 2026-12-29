@@ -1,4 +1,5 @@
 /// <reference path="../../Common/Globals.ts" />
+/// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
 
 namespace SemanticMatchUtil {
@@ -52,14 +53,14 @@ namespace SemanticMatchUtil {
 
 	export function loadInitial(skipWordsPath: string, synonymsPath: string, parameters: Parameters): Data {
 		const data: Data = {
-			skipWords: parseSkipWords(FileUtil.readTextSync(skipWordsPath) ?? ""),
+			skipWords: parseSkipWords(readTextSync(skipWordsPath) ?? ""),
 			synonyms: dict(),
 			associations: dict(),
 			commonWords: dict(),
 			parameters
 		};
 		if (parameters.useSynonyms) {
-			data.synonyms = parseSynonyms(FileUtil.readTextSync(synonymsPath) ?? "");
+			data.synonyms = parseSynonyms(readTextSync(synonymsPath) ?? "");
 		}
 		return data;
 	}
@@ -100,11 +101,11 @@ namespace SemanticMatchUtil {
 	}
 
 	export function saveCommonWords(data: Data, commonWordsPath: string): void {
-		FileUtil.writeTextSync(commonWordsPath, formatCommonWords(data.commonWords));
+		writeTextSync(commonWordsPath, formatCommonWords(data.commonWords));
 	}
 
 	export function loadCommonWords(data: Data, commonWordsPath: string): void {
-		data.commonWords = parseCommonWords(FileUtil.readTextSync(commonWordsPath) ?? "");
+		data.commonWords = parseCommonWords(readTextSync(commonWordsPath) ?? "");
 	}
 
 	export function updateAssociations(data: Data, source: string): void {
@@ -188,11 +189,11 @@ namespace SemanticMatchUtil {
 	}
 
 	export function saveAssociations(data: Data, associationsPath: string): void {
-		FileUtil.writeTextSync(associationsPath, formatAssociations(data.associations));
+		writeTextSync(associationsPath, formatAssociations(data.associations));
 	}
 
 	export function loadAssociations(data: Data, associationsPath: string): void {
-		data.associations = parseAssociations(FileUtil.readTextSync(associationsPath) ?? "");
+		data.associations = parseAssociations(readTextSync(associationsPath) ?? "");
 	}
 
 	export function measure(data: Data, source: string): Measurement {
@@ -593,5 +594,22 @@ namespace SemanticMatchUtil {
 
 	function round(value: number): number {
 		return Math.round(value * 10000) / 10000;
+	}
+
+	function readTextSync(path: string): string {
+		try {
+			return NodeUtil.fs.readFileSync(path, ENCODING);
+		} catch {
+			console.warn(`unable to read ${path}`);
+		}
+		return null;
+	}
+
+	function writeTextSync(path: string, content: string): void {
+		try {
+			NodeUtil.fs.writeFileSync(path, content, ENCODING);
+		} catch {
+			console.error(`unable to write ${path}`);
+		}
 	}
 }

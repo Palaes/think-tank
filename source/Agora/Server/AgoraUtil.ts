@@ -1,3 +1,5 @@
+/// <reference path="../../Common/FileUtil.ts" />
+
 /// <reference path="AgoraStreamer.ts" />
 /// <reference path="ModelUtil.ts" />
 /// <reference path="ArkUtil.ts" />
@@ -37,7 +39,7 @@ namespace AgoraUtil {
 
 	export async function clearChat(chatID: string, remember: boolean, response: any): Promise<void> {
 		AgoraStreamer.abort(chatID);
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const params = await ParamsUtil.getCombinedParams(chatID, new AgoraStreamer(chatID, response));
 			if (remember) {
@@ -57,7 +59,7 @@ namespace AgoraUtil {
 
 	export async function deleteChat(chatID: string, remember: boolean, response: any): Promise<void> {
 		AgoraStreamer.abort(chatID);
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const params = await ParamsUtil.getCombinedParams(chatID, new AgoraStreamer(chatID, response));
 			if (remember) {
@@ -79,7 +81,7 @@ namespace AgoraUtil {
 	// Handles every block or drops the chat's memories, then moves the whole active context into the archive.
 	export async function archiveChat(chatID: string, remember: boolean, response: any): Promise<void> {
 		AgoraStreamer.abort(chatID);
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const params = await ParamsUtil.getCombinedParams(chatID, new AgoraStreamer(chatID, response));
 			await ProcessUtil.archive(params, remember);
@@ -127,7 +129,7 @@ namespace AgoraUtil {
 
 	export async function editContext(chatID: string, index: number, entries: ContextEntry[]): Promise<ContextEntry[]> {
 		AgoraStreamer.abort(chatID);
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const params = await ParamsUtil.getCombinedParams(chatID, null);
 			const context = await ChatUtil.editContext(chatID, index, entries);
@@ -141,7 +143,7 @@ namespace AgoraUtil {
 
 	export async function popMessage(chatID: string, role: string, shallow: boolean): Promise<any> {
 		AgoraStreamer.abort(chatID);
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const params = await ParamsUtil.getCombinedParams(chatID, null);
 			const context = await ChatUtil.popMessage(chatID, role, shallow);
@@ -154,7 +156,7 @@ namespace AgoraUtil {
 	}
 
 	export async function sendMessage(chatID: string, content: string, images: string[], documents: string[], response: any): Promise<void> {
-		const lock = await Mutex.lock(chatID);
+		const lock = await FileUtil.lock(chatID);
 		try {
 			const settings = await ChatUtil.readChatSettings(chatID);
 			if (settings.archived) {

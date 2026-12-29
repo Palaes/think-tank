@@ -9,7 +9,7 @@ for (let i = 0; i < process.argv.length; ++i) {
 	}
 }
 
-startServer(
+ServerUtil.startServer(
 	textForgePort,
 	...TextForgeServer.getSpecs()
 );

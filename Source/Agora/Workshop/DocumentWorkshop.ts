@@ -150,7 +150,7 @@ Read a document by name:
 		const newName = LibraryUtil.buildName(entry.time, title);
 		if (newName != name && await LibraryUtil.getEntry<DocumentEntry>(DocumentWorkshop.cataloguePath, newName) == null) {
 			const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
-			await NodeUtil.renamePromise(documentPath, newPath);
+			await NodeUtil.rename(documentPath, newPath);
 			await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, name);
 			await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, newName, result);
 			return result;
@@ -218,7 +218,7 @@ Read a document by name:
 	}
 
 	export async function saveDocument(name: string, ext: string, data: string): Promise<void> {
-		await NodeUtil.makeDirPromise(DocumentWorkshop.storagePath, { recursive: true });
+		await NodeUtil.makeDir(DocumentWorkshop.storagePath, { recursive: true });
 		const documentPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
 		await FileUtil.writeTextLocked(documentPath, data);
 	}
@@ -315,7 +315,7 @@ Read a document by name:
 		}
 		const oldPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${oldName}.${entry.ext}`);
 		const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${ext}`);
-		await NodeUtil.renamePromise(oldPath, newPath);
+		await NodeUtil.rename(oldPath, newPath);
 		await LibraryUtil.removeEntry(DocumentWorkshop.cataloguePath, oldName);
 		await LibraryUtil.setEntry(DocumentWorkshop.cataloguePath, name, { ...entry, ext });
 		return { name, ext };
@@ -334,7 +334,7 @@ Read a document by name:
 		const entry = await LibraryUtil.getEntry<DocumentEntry>(DocumentWorkshop.cataloguePath, name);
 		if (entry) {
 			try {
-				await NodeUtil.removePromise(NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${entry.ext}`));
+				await NodeUtil.remove(NodeUtil.getPath(DocumentWorkshop.storagePath, `${name}.${entry.ext}`));
 			} catch {
 				// may not exist
 			}

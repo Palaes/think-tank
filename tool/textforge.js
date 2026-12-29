@@ -1,3 +1,105 @@
+const ENCODING = "utf-8";
+const CTTEXT = { "Content-Type": "text/plain" };
+const CTJSON = { "Content-Type": "application/json" };
+var StreamUtil;
+(function (StreamUtil) {
+    async function* asIterable(stream) {
+        if (stream[Symbol.asyncIterator]) {
+            yield* stream;
+        }
+        else {
+            const reader = stream.getReader();
+            try {
+                while (true) {
+                    const result = await reader.read();
+                    if (result.done) {
+                        break;
+                    }
+                    yield result.value;
+                }
+            }
+            finally {
+                reader.releaseLock();
+            }
+        }
+    }
+    StreamUtil.asIterable = asIterable;
+    async function* byChunk(stream) {
+        const decoder = new TextDecoder(ENCODING);
+        for await (const chunk of stream) {
+            const text = decoder.decode(chunk, { stream: true });
+            if (text) {
+                yield text;
+            }
+        }
+        const text = decoder.decode();
+        if (text) {
+            yield text;
+        }
+    }
+    StreamUtil.byChunk = byChunk;
+    async function* byLine(stream) {
+        const decoder = new TextDecoder(ENCODING);
+        let remainder = "";
+        for await (const chunk of stream) {
+            const text = decoder.decode(chunk, { stream: true });
+            const lines = text.split("\n");
+            if (lines.length > 1) {
+                yield remainder + lines.shift();
+                remainder = lines.pop();
+                yield* lines;
+            }
+            else {
+                remainder += text;
+            }
+        }
+        yield remainder + decoder.decode();
+    }
+    StreamUtil.byLine = byLine;
+    async function* trimChunks(stream) {
+        for await (let chunk of stream) {
+            chunk = chunk.trim();
+            if (chunk) {
+                yield chunk;
+            }
+        }
+    }
+    StreamUtil.trimChunks = trimChunks;
+    async function decode(stream) {
+        const decoder = new TextDecoder(ENCODING);
+        let result = "";
+        for await (const chunk of stream) {
+            result += decoder.decode(chunk, { stream: true });
+        }
+        result += decoder.decode();
+        return result;
+    }
+    StreamUtil.decode = decode;
+    async function process(stream, handler) {
+        let result = "";
+        try {
+            for await (const chunk of stream) {
+                try {
+                    if (handler.onChunk) {
+                        result += handler.onChunk(chunk);
+                    }
+                }
+                catch (error) {
+                    if (handler.onError) {
+                        result += handler.onError(error);
+                    }
+                }
+            }
+        }
+        catch (error) {
+            if (handler.onError) {
+                result += handler.onError(error);
+            }
+        }
+        return result;
+    }
+    StreamUtil.process = process;
+})(StreamUtil || (StreamUtil = {}));
 var NodeUtil;
 (function (NodeUtil) {
     NodeUtil.os = require("os");
@@ -7,103 +109,67 @@ var NodeUtil;
     }
     NodeUtil.getPath = getPath;
     NodeUtil.fs = require("fs");
-    function accessSync(path) {
-        return NodeUtil.fs.accessSync(path);
-    }
-    NodeUtil.accessSync = accessSync;
-    function makeDirSync(path, options) {
-        return NodeUtil.fs.mkdirSync(path, options);
-    }
-    NodeUtil.makeDirSync = makeDirSync;
-    function readFileSync(path, encoding) {
-        return NodeUtil.fs.readFileSync(path, encoding);
-    }
-    NodeUtil.readFileSync = readFileSync;
-    function writeFileSync(path, content, encoding) {
-        return NodeUtil.fs.writeFileSync(path, content, encoding);
-    }
-    NodeUtil.writeFileSync = writeFileSync;
-    function readDirSync(path) {
-        return NodeUtil.fs.readdirSync(path);
-    }
-    NodeUtil.readDirSync = readDirSync;
-    function copySync(source, destination, options) {
-        return NodeUtil.fs.cpSync(source, destination, options);
-    }
-    NodeUtil.copySync = copySync;
-    function renameSync(source, destination, options) {
-        return NodeUtil.fs.renameSync(source, destination);
-    }
-    NodeUtil.renameSync = renameSync;
-    function removeSync(path, options) {
-        return NodeUtil.fs.rmSync(path, options);
-    }
-    NodeUtil.removeSync = removeSync;
-    async function accessPromise(path) {
+    async function access(path) {
         return NodeUtil.fs.promises.access(path);
     }
-    NodeUtil.accessPromise = accessPromise;
-    async function makeDirPromise(path, options) {
-        return NodeUtil.fs.promises.mkdir(path, options);
-    }
-    NodeUtil.makeDirPromise = makeDirPromise;
-    async function readFilePromise(path, encoding) {
-        return NodeUtil.fs.promises.readFile(path, encoding);
-    }
-    NodeUtil.readFilePromise = readFilePromise;
-    async function writeFilePromise(path, content, encoding) {
-        return NodeUtil.fs.promises.writeFile(path, content, encoding);
-    }
-    NodeUtil.writeFilePromise = writeFilePromise;
-    async function appendFilePromise(path, content, encoding) {
-        return NodeUtil.fs.promises.appendFile(path, content, encoding);
-    }
-    NodeUtil.appendFilePromise = appendFilePromise;
-    async function readDirPromise(path) {
+    NodeUtil.access = access;
+    async function readDir(path) {
         return NodeUtil.fs.promises.readdir(path);
     }
-    NodeUtil.readDirPromise = readDirPromise;
-    async function copyPromise(source, destination, options) {
+    NodeUtil.readDir = readDir;
+    async function makeDir(path, options) {
+        return NodeUtil.fs.promises.mkdir(path, options);
+    }
+    NodeUtil.makeDir = makeDir;
+    async function readFile(path, encoding) {
+        return NodeUtil.fs.promises.readFile(path, encoding);
+    }
+    NodeUtil.readFile = readFile;
+    async function writeFile(path, content, encoding) {
+        return NodeUtil.fs.promises.writeFile(path, content, encoding);
+    }
+    NodeUtil.writeFile = writeFile;
+    async function appendFile(path, content, encoding) {
+        return NodeUtil.fs.promises.appendFile(path, content, encoding);
+    }
+    NodeUtil.appendFile = appendFile;
+    async function copy(source, destination, options) {
         return NodeUtil.fs.promises.cp(source, destination, options);
     }
-    NodeUtil.copyPromise = copyPromise;
-    async function renamePromise(source, destination, options) {
+    NodeUtil.copy = copy;
+    async function rename(source, destination) {
         return NodeUtil.fs.promises.rename(source, destination);
     }
-    NodeUtil.renamePromise = renamePromise;
-    async function removePromise(path, options) {
+    NodeUtil.rename = rename;
+    async function remove(path, options) {
         return NodeUtil.fs.promises.rm(path, options);
     }
-    NodeUtil.removePromise = removePromise;
+    NodeUtil.remove = remove;
     NodeUtil.http = require("http");
     NodeUtil.zlib = require("zlib");
     NodeUtil.process = require("child_process");
-    async function executeProcess(command, input, ...args) {
+    async function executeProcess(command, args, input) {
         const child = NodeUtil.process.spawn(command, args);
+        let result = "";
+        child.stdout.on("data", data => {
+            result += data.toString();
+        });
+        child.stderr.on("data", data => {
+            console.warn(data.toString());
+        });
+        child.stdin.on("error", error => {
+        });
         return new Promise(resolve => {
-            let stdout = "";
-            child.stdout.on("data", data => {
-                stdout += data.toString();
-            });
-            child.stderr.on("data", data => {
-                console.warn(data.toString());
-            });
-            child.on("error", error => {
-                console.warn(`unable to spawn ${command}`);
-                console.warn(error);
-                resolve(null);
-            });
             child.on("close", code => {
                 if (code) {
                     console.warn(`${command} ended with code ${code}`);
                     resolve(null);
                 }
                 else {
-                    resolve(stdout);
+                    resolve(result);
                 }
             });
-            child.stdin.on("error", error => {
-                console.warn(`unable to write stdin to ${command}`);
+            child.on("error", error => {
                 console.warn(error);
                 resolve(null);
             });
@@ -111,33 +177,67 @@ var NodeUtil;
         });
     }
     NodeUtil.executeProcess = executeProcess;
+    async function streamProcess(command, args, input, outCallback, errCallback, signal) {
+        const child = NodeUtil.process.spawn(command, args);
+        const abortCallback = event => {
+            child.kill();
+        };
+        if (signal) {
+            signal.addEventListener("abort", abortCallback);
+        }
+        child.stdin.on("error", error => {
+        });
+        const closed = new Promise(resolve => {
+            child.on("close", code => {
+                resolve(code);
+            });
+            child.on("error", error => {
+                console.warn(error);
+                resolve(null);
+            });
+        });
+        try {
+            child.stdin.end(input);
+            if (outCallback) {
+                for await (const line of StreamUtil.byLine(child.stdout)) {
+                    outCallback(line);
+                }
+            }
+            if (errCallback) {
+                for await (const line of StreamUtil.byLine(child.stderr)) {
+                    errCallback(line);
+                }
+            }
+            return await closed;
+        }
+        finally {
+            if (signal) {
+                signal.removeEventListener("abort", abortCallback);
+            }
+        }
+    }
+    NodeUtil.streamProcess = streamProcess;
 })(NodeUtil || (NodeUtil = {}));
-const ENCODING = "utf-8";
-const CTTEXT = { "Content-Type": "text/plain" };
-const CTJSON = { "Content-Type": "application/json" };
-class MLock {
-    release = () => { };
-    promise = new Promise(resolve => this.release = resolve);
-}
-var Mutex;
-(function (Mutex) {
+var FileUtil;
+(function (FileUtil) {
+    class Lock {
+        release = () => { };
+        promise = new Promise(resolve => this.release = resolve);
+    }
     const locks = {};
     async function lock(key) {
         const prev = locks[key];
-        const lock = new MLock();
+        const lock = new Lock();
         locks[key] = lock;
         if (prev) {
             await prev.promise;
         }
         return lock;
     }
-    Mutex.lock = lock;
-})(Mutex || (Mutex = {}));
-var FileUtil;
-(function (FileUtil) {
+    FileUtil.lock = lock;
     async function exists(path) {
         try {
-            await NodeUtil.accessPromise(path);
+            await NodeUtil.access(path);
             return true;
         }
         catch {
@@ -145,40 +245,9 @@ var FileUtil;
         }
     }
     FileUtil.exists = exists;
-    async function lock(path) {
-        return Mutex.lock(path);
-    }
-    FileUtil.lock = lock;
-    function readTextSync(path) {
-        try {
-            return NodeUtil.readFileSync(path, ENCODING);
-        }
-        catch {
-            console.warn(`unable to read ${path}`);
-        }
-        return null;
-    }
-    FileUtil.readTextSync = readTextSync;
-    function readJSONSync(path) {
-        return parseJSON(path, readTextSync(path));
-    }
-    FileUtil.readJSONSync = readJSONSync;
-    function writeTextSync(path, content) {
-        try {
-            NodeUtil.writeFileSync(path, content, ENCODING);
-        }
-        catch {
-            console.error(`unable to write ${path}`);
-        }
-    }
-    FileUtil.writeTextSync = writeTextSync;
-    function writeJSONSync(path, data) {
-        writeTextSync(path, JSON.stringify(data, null, "\t"));
-    }
-    FileUtil.writeJSONSync = writeJSONSync;
     async function readTextRAW(path) {
         try {
-            return await NodeUtil.readFilePromise(path, ENCODING);
+            return await NodeUtil.readFile(path, ENCODING);
         }
         catch {
             console.warn(`unable to read ${path}`);
@@ -192,7 +261,7 @@ var FileUtil;
     FileUtil.readJSONRAW = readJSONRAW;
     async function writeTextRAW(path, content) {
         try {
-            await NodeUtil.writeFilePromise(path, content, ENCODING);
+            return await NodeUtil.writeFile(path, content, ENCODING);
         }
         catch {
             console.error(`unable to write ${path}`);
@@ -200,7 +269,7 @@ var FileUtil;
     }
     FileUtil.writeTextRAW = writeTextRAW;
     async function writeJSONRAW(path, data) {
-        await writeTextRAW(path, JSON.stringify(data, null, "\t"));
+        return writeTextRAW(path, JSON.stringify(data, null, "\t"));
     }
     FileUtil.writeJSONRAW = writeJSONRAW;
     async function readTextLocked(path) {
@@ -242,10 +311,19 @@ var SettingsUtil;
     const configDir = NodeUtil.getPath(SettingsUtil.homePath, ".config", "think-tank");
     const configPath = NodeUtil.getPath(configDir, "locations.json");
     function getLocation(local) {
-        const locations = FileUtil.readJSONSync(configPath) ?? {};
+        const locations = readJSONSync(configPath) ?? {};
         return resolveLocation(locations, local);
     }
     SettingsUtil.getLocation = getLocation;
+    function readJSONSync(path) {
+        try {
+            return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
+        }
+        catch {
+            console.warn(`unable to read ${path}`);
+        }
+        return null;
+    }
     function resolveLocation(locations, local) {
         const headParts = local.split(/(\/)/);
         const tailParts = [];
@@ -699,255 +777,88 @@ class IOHandlers {
         }
     }
 }
-var StreamUtil;
-(function (StreamUtil) {
-    async function* asIterable(stream) {
-        if (stream[Symbol.asyncIterator]) {
-            yield* stream;
-        }
-        else {
-            const reader = stream.getReader();
-            try {
-                while (true) {
-                    const result = await reader.read();
-                    if (result.done) {
-                        break;
-                    }
-                    yield result.value;
-                }
-            }
-            finally {
-                reader.releaseLock();
-            }
-        }
-    }
-    StreamUtil.asIterable = asIterable;
-    async function* byChunk(stream) {
-        const decoder = new TextDecoder(ENCODING);
-        for await (const chunk of stream) {
-            const text = decoder.decode(chunk, { stream: true });
-            if (text) {
-                yield text;
-            }
-        }
-        const text = decoder.decode();
-        if (text) {
-            yield text;
-        }
-    }
-    StreamUtil.byChunk = byChunk;
-    async function* byLine(stream) {
-        const decoder = new TextDecoder(ENCODING);
-        let remainder = "";
-        for await (const chunk of stream) {
-            const text = decoder.decode(chunk, { stream: true });
-            const lines = text.split("\n");
-            if (lines.length > 1) {
-                yield remainder + lines.shift();
-                remainder = lines.pop();
-                yield* lines;
-            }
-            else {
-                remainder += text;
-            }
-        }
-        yield remainder + decoder.decode();
-    }
-    StreamUtil.byLine = byLine;
-    async function* trimChunks(stream) {
-        for await (let chunk of stream) {
-            chunk = chunk.trim();
-            if (chunk) {
-                yield chunk;
-            }
-        }
-    }
-    StreamUtil.trimChunks = trimChunks;
-    async function decode(stream) {
-        const decoder = new TextDecoder(ENCODING);
-        let result = "";
-        for await (const chunk of stream) {
-            result += decoder.decode(chunk, { stream: true });
-        }
-        result += decoder.decode();
-        return result;
-    }
-    StreamUtil.decode = decode;
-    async function process(stream, handler) {
-        let result = "";
-        try {
-            for await (const chunk of stream) {
-                try {
-                    if (handler.onChunk) {
-                        result += handler.onChunk(chunk);
-                    }
-                }
-                catch (error) {
-                    if (handler.onError) {
-                        result += handler.onError(error);
-                    }
+var FetchUtil;
+(function (FetchUtil) {
+    ;
+    function checkAbort(handler) {
+        if (handler.controller) {
+            if (handler.checkAbort) {
+                if (handler.checkAbort()) {
+                    handler.controller.abort();
                 }
             }
         }
-        catch (error) {
-            if (handler.onError) {
-                result += handler.onError(error);
-            }
+    }
+    FetchUtil.checkAbort = checkAbort;
+    async function fetchText(url, method, headers, body) {
+        const request = { method };
+        if (headers) {
+            request.headers = headers;
         }
-        return result;
-    }
-    StreamUtil.process = process;
-})(StreamUtil || (StreamUtil = {}));
-;
-function checkAbort(handler) {
-    if (handler.controller) {
-        if (handler.checkAbort) {
-            if (handler.checkAbort()) {
-                handler.controller.abort();
-            }
+        if (typeof body == "string") {
+            request.body = body;
         }
+        else if (body) {
+            request.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, request);
+        if (response.body) {
+            return StreamUtil.decode(StreamUtil.asIterable(response.body));
+        }
+        return "";
     }
-}
-async function fetchText(url, method, headers, body) {
-    const request = { method };
-    if (headers) {
-        request.headers = headers;
+    FetchUtil.fetchText = fetchText;
+    async function fetchData(url, method, headers, body) {
+        return JSON.parse(await fetchText(url, method, headers, body));
     }
-    if (typeof body == "string") {
-        request.body = body;
+    FetchUtil.fetchData = fetchData;
+    async function fetchByChunk(url, method, headers, body, handler) {
+        const request = { method };
+        if (handler.controller) {
+            request.signal = handler.controller.signal;
+        }
+        if (headers) {
+            request.headers = headers;
+        }
+        if (typeof body == "string") {
+            request.body = body;
+        }
+        else if (body) {
+            request.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, request);
+        if (response.body) {
+            const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
+            return StreamUtil.process(iterable, handler);
+        }
+        return "";
     }
-    else if (body) {
-        request.body = JSON.stringify(body);
+    FetchUtil.fetchByChunk = fetchByChunk;
+    async function fetchByLine(url, method, headers, body, handler) {
+        const request = { method };
+        if (handler.controller) {
+            request.signal = handler.controller.signal;
+        }
+        if (headers) {
+            request.headers = headers;
+        }
+        if (typeof body == "string") {
+            request.body = body;
+        }
+        else if (body) {
+            request.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, request);
+        if (response.body) {
+            const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
+            return StreamUtil.process(iterable, handler);
+        }
+        return "";
     }
-    const response = await fetch(url, request);
-    if (response.body) {
-        return StreamUtil.decode(StreamUtil.asIterable(response.body));
-    }
-    return "";
-}
-async function fetchData(url, method, headers, body) {
-    return JSON.parse(await fetchText(url, method, headers, body));
-}
-async function fetchByChunk(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.byChunk(StreamUtil.asIterable(response.body));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
-async function fetchByLine(url, method, headers, body, handler) {
-    const request = { method };
-    if (handler.controller) {
-        request.signal = handler.controller.signal;
-    }
-    if (headers) {
-        request.headers = headers;
-    }
-    if (typeof body == "string") {
-        request.body = body;
-    }
-    else if (body) {
-        request.body = JSON.stringify(body);
-    }
-    const response = await fetch(url, request);
-    if (response.body) {
-        const iterable = StreamUtil.trimChunks(StreamUtil.byLine(StreamUtil.asIterable(response.body)));
-        return StreamUtil.process(iterable, handler);
-    }
-    return "";
-}
+    FetchUtil.fetchByLine = fetchByLine;
+})(FetchUtil || (FetchUtil = {}));
 var TextUtil;
 (function (TextUtil) {
-    function parseLineFields(input, output) {
-        const result = [];
-        for (const line of input.split("\n")) {
-            const match = line.match(/(\w+):(.+)/) ?? [];
-            const key = match[1];
-            const value = match[2];
-            if (key in output) {
-                output[key] = value.trim();
-            }
-            else {
-                result.push(line);
-            }
-        }
-        return result.join("\n");
-    }
-    TextUtil.parseLineFields = parseLineFields;
-    function parseMetaFields(input, output) {
-        const result = [];
-        for (const part of input.split(/\s+/)) {
-            const match = part.match(/(@?\w+)=(.+)/) ?? [];
-            const key = match[1];
-            const value = match[2];
-            if (key in output) {
-                output[key] = value;
-            }
-            else {
-                result.push(part);
-            }
-        }
-        return result.join(" ");
-    }
-    TextUtil.parseMetaFields = parseMetaFields;
-    async function parseStreamMeta(input, onMeta, onText) {
-        let inMeta = false;
-        let remainder = "";
-        for await (const token of metaTokens(input)) {
-            if (inMeta) {
-                if (token == "]]\n" || token == "]]") {
-                    onMeta(remainder);
-                    inMeta = false;
-                    remainder = "";
-                }
-                else {
-                    remainder += token;
-                }
-            }
-            else {
-                if (token == "[[") {
-                    inMeta = true;
-                }
-                else {
-                    onText(token);
-                }
-            }
-        }
-    }
-    TextUtil.parseStreamMeta = parseStreamMeta;
-    async function* metaTokens(stream) {
-        let remainder = "";
-        for await (const chunk of stream) {
-            const text = remainder + chunk;
-            const tokens = text.split(/(\[\[|\]\]\n|\]\])/);
-            remainder = tokens.pop();
-            yield* tokens;
-            if (remainder.endsWith("[") || remainder.endsWith("]")) {
-            }
-            else {
-                yield remainder;
-                remainder = "";
-            }
-        }
-        if (remainder) {
-            yield remainder;
-        }
-    }
-    TextUtil.metaTokens = metaTokens;
     async function* trimChunks(stream) {
         for await (let chunk of stream) {
             chunk = chunk.trim();
@@ -964,28 +875,6 @@ var TextUtil;
     }
     TextUtil.cleanChunks = cleanChunks;
     ;
-    async function expandText(input, values, replacer) {
-        let match;
-        while (match = input.match(/\{\{([^{}]+)\}\}/)) {
-            const outer = match[0];
-            const key = match[1];
-            const result = values[key];
-            if (typeof result == "string") {
-                input = input.replace(outer, result);
-            }
-            else {
-                const result = await replacer(key);
-                if (typeof result == "string") {
-                    input = input.replace(outer, result);
-                }
-                else {
-                    input = input.replace(outer, "");
-                }
-            }
-        }
-        return input;
-    }
-    TextUtil.expandText = expandText;
     function shortifyLineNicely(value, sizeLimit) {
         if (value.length > sizeLimit) {
             return value
@@ -1047,6 +936,107 @@ var TextUtil;
             .trim();
     }
     TextUtil.normalizeAll = normalizeAll;
+})(TextUtil || (TextUtil = {}));
+var ParseUtil;
+(function (ParseUtil) {
+    function parseLineFields(input, output) {
+        const result = [];
+        for (const line of input.split("\n")) {
+            const match = line.match(/(\w+):(.+)/) ?? [];
+            const key = match[1];
+            const value = match[2];
+            if (key in output) {
+                output[key] = value.trim();
+            }
+            else {
+                result.push(line);
+            }
+        }
+        return result.join("\n");
+    }
+    ParseUtil.parseLineFields = parseLineFields;
+    function parseMetaFields(input, output) {
+        const result = [];
+        for (const part of input.split(/\s+/)) {
+            const match = part.match(/(@?\w+)=(.+)/) ?? [];
+            const key = match[1];
+            const value = match[2];
+            if (key in output) {
+                output[key] = value;
+            }
+            else {
+                result.push(part);
+            }
+        }
+        return result.join(" ");
+    }
+    ParseUtil.parseMetaFields = parseMetaFields;
+    async function parseStreamMeta(input, onMeta, onText) {
+        let inMeta = false;
+        let remainder = "";
+        for await (const token of metaTokens(input)) {
+            if (inMeta) {
+                if (token == "]]\n" || token == "]]") {
+                    onMeta(remainder);
+                    inMeta = false;
+                    remainder = "";
+                }
+                else {
+                    remainder += token;
+                }
+            }
+            else {
+                if (token == "[[") {
+                    inMeta = true;
+                }
+                else {
+                    onText(token);
+                }
+            }
+        }
+    }
+    ParseUtil.parseStreamMeta = parseStreamMeta;
+    async function* metaTokens(stream) {
+        let remainder = "";
+        for await (const chunk of stream) {
+            const text = remainder + chunk;
+            const tokens = text.split(/(\[\[|\]\]\n|\]\])/);
+            remainder = tokens.pop();
+            yield* tokens;
+            if (remainder.endsWith("[") || remainder.endsWith("]")) {
+            }
+            else {
+                yield remainder;
+                remainder = "";
+            }
+        }
+        if (remainder) {
+            yield remainder;
+        }
+    }
+    ParseUtil.metaTokens = metaTokens;
+    async function expandText(input, values, replacer) {
+        let match;
+        while (match = input.match(/\{\{([^{}]+)\}\}/)) {
+            const outer = match[0];
+            const key = match[1];
+            const result = values[key];
+            if (typeof result == "string") {
+                input = input.replace(outer, result);
+            }
+            else {
+                const result = await replacer(key);
+                if (typeof result == "string") {
+                    input = input.replace(outer, result);
+                }
+                else {
+                    input = input.replace(outer, "");
+                }
+            }
+        }
+        return input;
+    }
+    ParseUtil.expandText = expandText;
     function shiftIndent(value, start, end, delta) {
         const first = value.lastIndexOf("\n", start - 1) + 1;
         const found = value.indexOf("\n", end);
@@ -1086,8 +1076,8 @@ var TextUtil;
         const replacement = results.join("\n");
         return { value: value.slice(0, first) + replacement + value.slice(last), start: newStart, end: newEnd };
     }
-    TextUtil.shiftIndent = shiftIndent;
-})(TextUtil || (TextUtil = {}));
+    ParseUtil.shiftIndent = shiftIndent;
+})(ParseUtil || (ParseUtil = {}));
 var DecisionFields;
 (function (DecisionFields) {
     function createPart(fields) {
@@ -1115,7 +1105,7 @@ var DecisionFields;
                 values[field.name] = field.value;
             }
         }
-        const remainder = TextUtil.parseLineFields(response, values);
+        const remainder = ParseUtil.parseLineFields(response, values);
         const result = {};
         for (const key in fields) {
             const field = fields[key];
@@ -1633,7 +1623,7 @@ var DIAdapter;
         if (images.length == 0) {
             throw new Error("DeepInfra returned no images");
         }
-        await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+        await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
         return images;
     }
     DIAdapter.generate = generate;
@@ -1704,7 +1694,7 @@ var ChatService;
         let wrote = null;
         const processor = (line) => {
             try {
-                checkAbort(handler);
+                FetchUtil.checkAbort(handler);
                 const data = adapter.processChatResponseLine(params, line);
                 if (data.thinking) {
                     streamThought(params.thought, thought, wrote, data.thinking, handler.onChunk);
@@ -1736,7 +1726,7 @@ var ChatService;
         };
         const headers = { Authorization: `Bearer ${params.APIKey}`, ...CTJSON };
         try {
-            const result = await fetchByLine(params.APIHost, "POST", headers, input, wrapper);
+            const result = await FetchUtil.fetchByLine(params.APIHost, "POST", headers, input, wrapper);
             return result.trim();
         }
         catch (error) {
@@ -2129,8 +2119,8 @@ class FileChannel extends StreamChannel {
         if (value) {
             try {
                 const dir = NodeUtil.path.dirname(this.filePath);
-                await NodeUtil.makeDirPromise(dir, { recursive: true });
-                await NodeUtil.appendFilePromise(this.filePath, `${value}\n\n`, ENCODING);
+                await NodeUtil.makeDir(dir, { recursive: true });
+                await NodeUtil.appendFile(this.filePath, `${value}\n\n`, ENCODING);
             }
             catch {
             }

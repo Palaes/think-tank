@@ -1,4 +1,4 @@
-/// <reference path="./TextUtil.ts" />
+/// <reference path="./ParseUtil.ts" />
 
 // The shared typing behaviour of the plain text editors: a tab types a tab,
 // shift tab unindents, and the modifier chords shift or move lines.
@@ -52,7 +52,7 @@ namespace TextEditor {
 	}
 
 	export function shiftIndent(input: HTMLTextAreaElement, delta: number): void {
-		const result = TextUtil.shiftIndent(input.value, input.selectionStart, input.selectionEnd, delta);
+		const result = ParseUtil.shiftIndent(input.value, input.selectionStart, input.selectionEnd, delta);
 		input.value = result.value;
 		input.selectionStart = result.start;
 		input.selectionEnd = result.end;

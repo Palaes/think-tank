@@ -1,7 +1,7 @@
 /// <reference path="./Globals.ts" />
 
 namespace StreamUtil {
-	export interface StreamHandler {
+	export interface Handler {
 		onChunk?: (chunk: string) => string;
 		onError?: (error: Error) => string;
 	}
@@ -76,7 +76,7 @@ namespace StreamUtil {
 		return result;
 	}
 
-	export async function process(stream: AsyncIterable<string>, handler: StreamHandler): Promise<string> {
+	export async function process(stream: AsyncIterable<string>, handler: Handler): Promise<string> {
 		let result = "";
 		try {
 			for await (const chunk of stream) {
@@ -91,7 +91,7 @@ namespace StreamUtil {
 				}
 			}
 		} catch (error) {
-			// an aborted stream still returns what arrived before the abort
+			// aborted stream still returns what arrived before
 			if (handler.onError) {
 				result += handler.onError(error);
 			}

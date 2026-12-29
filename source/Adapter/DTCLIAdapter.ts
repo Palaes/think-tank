@@ -232,7 +232,7 @@ namespace DTCLIAdapter {
 				inputPath = data.inputImage;
 			} else {
 				inputPath = `${outputPath}.input.png`;
-				await NodeUtil.writeFilePromise(inputPath, Buffer.from(data.inputImage, "base64"));
+				await NodeUtil.writeFile(inputPath, Buffer.from(data.inputImage, "base64"));
 			}
 			args.push("--image", inputPath);
 		}
@@ -244,7 +244,7 @@ namespace DTCLIAdapter {
 		} finally {
 			if (inputPath && data.inputMode == "raw") {
 				try {
-					await NodeUtil.removePromise(inputPath);
+					await NodeUtil.remove(inputPath);
 				} catch {
 					// the temporary input may already be gone
 				}
@@ -256,7 +256,7 @@ namespace DTCLIAdapter {
 		const directory = NodeUtil.path.dirname(outputPath);
 		const before = new Set<string>();
 		try {
-			for (const name of NodeUtil.readDirSync(directory)) {
+			for (const name of NodeUtil.fs.readdirSync(directory)) {
 				before.add(name);
 			}
 		} catch {
@@ -310,11 +310,11 @@ namespace DTCLIAdapter {
 						return;
 					}
 					try {
-						const images = paths.map(path => NodeUtil.readFileSync(path).toString("base64"));
+						const images = paths.map(path => NodeUtil.fs.readFileSync(path).toString("base64"));
 						for (const path of paths) {
 							if (path != outputPath) {
 								try {
-									NodeUtil.removeSync(path);
+									NodeUtil.fs.rmSync(path);
 								} catch {
 									// the extra output may already be gone
 								}
@@ -343,7 +343,7 @@ namespace DTCLIAdapter {
 		const base = NodeUtil.path.basename(outputPath);
 		let names: string[] = [];
 		try {
-			names = NodeUtil.readDirSync(directory);
+			names = NodeUtil.fs.readdirSync(directory);
 		} catch {
 			names = [];
 		}

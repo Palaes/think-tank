@@ -19,7 +19,7 @@ namespace ChatDecision {
 			const content = typeof request.state == "string" ? request.state : JSON.stringify(request.state);
 			context.push({ role: "user", content, images: request.images });
 		}
-		const handler: FetchHandler = {
+		const handler: FetchUtil.Handler = {
 			...request.handler,
 			onChunk: request.handler?.onChunk ?? ((chunk: string) => chunk)
 		};

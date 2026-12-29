@@ -88,7 +88,7 @@ namespace ReplicateAdapter {
 		if (images.length == 0) {
 			throw new Error("Replicate returned no images");
 		}
-		await NodeUtil.writeFilePromise(outputPath, Buffer.from(images[0], "base64"));
+		await NodeUtil.writeFile(outputPath, Buffer.from(images[0], "base64"));
 		return images;
 	}
 
@@ -102,7 +102,7 @@ namespace ReplicateAdapter {
 		}
 		const host = params.APIHost || defaultAPIHost;
 		const model = params.model || defaultUpscaleModel;
-		const image = NodeUtil.readFileSync(inputPath).toString("base64");
+		const image = NodeUtil.fs.readFileSync(inputPath).toString("base64");
 		const input = { image: `data:${getMime(image)};base64,${image}` };
 		const prediction = await createPrediction(host, params.APIKey, model, input, null);
 		const output = await waitForPrediction(host, params.APIKey, prediction, null);
@@ -111,7 +111,7 @@ namespace ReplicateAdapter {
 			throw new Error("Replicate returned no images");
 		}
 		const buffer = await downloadImage(urls[0], params.APIKey, null);
-		await NodeUtil.writeFilePromise(outputPath, buffer);
+		await NodeUtil.writeFile(outputPath, buffer);
 		if (onProgress) {
 			onProgress(100);
 		}

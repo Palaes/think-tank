@@ -23,8 +23,8 @@ class FileChannel extends StreamChannel implements StringChannel {
 		if (value) {
 			try {
 				const dir = NodeUtil.path.dirname(this.filePath);
-				await NodeUtil.makeDirPromise(dir, { recursive: true });
-				await NodeUtil.appendFilePromise(this.filePath, `${value}\n\n`, ENCODING);
+				await NodeUtil.makeDir(dir, { recursive: true });
+				await NodeUtil.appendFile(this.filePath, `${value}\n\n`, ENCODING);
 			} catch {
 				// TODO: Handle error.
 			}
