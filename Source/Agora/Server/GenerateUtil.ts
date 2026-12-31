@@ -1,10 +1,10 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
 /// <reference path="../../Common/TextUtil.ts" />
 /// <reference path="../../Common/ParseUtil.ts" />
 
+/// <reference path="../../Library/SettingsUtil.ts" />
 /// <reference path="../../Adapter/ChatAdapter.ts" />
 /// <reference path="../../Adapter/ChatService.ts" />
 

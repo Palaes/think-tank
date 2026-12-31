@@ -1,8 +1,7 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/ServerUtil.ts" />
-
+/// <reference path="../../Library/SettingsUtil.ts" />
 /// <reference path="../../Adapter/TTSService.ts" />
 
 /// <reference path="AgoraUtil.ts" />

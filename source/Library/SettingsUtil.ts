@@ -1,5 +1,5 @@
-/// <reference path="./NodeUtil.ts" />
-/// <reference path="./FileUtil.ts" />
+/// <reference path="../Common/NodeUtil.ts" />
+/// <reference path="../Common/FileUtil.ts" />
 
 namespace SettingsUtil {
 	export const homePath = NodeUtil.os.homedir();

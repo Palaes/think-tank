@@ -1,8 +1,9 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/FetchUtil.ts" />
 
+/// <reference path="../../Library/SettingsUtil.ts" />
+/// <reference path="../../Library/LibraryUtil.ts" />
 /// <reference path="../../Adapter/ImageGenService.ts" />
 
 /// <reference path="../Server/AgoraStreamer.ts" />
@@ -10,8 +11,6 @@
 /// <reference path="../Server/ContextUtil.ts" />
 /// <reference path="../Server/ParamsUtil.ts" />
 /// <reference path="../Server/ProcessUtil.ts" />
-
-/// <reference path="../Server/LibraryUtil.ts" />
 
 interface PrismsTaskState {
 	ID: number;

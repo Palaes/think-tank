@@ -1,12 +1,13 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
 /// <reference path="../../Common/TextUtil.ts" />
 
+/// <reference path="../../Library/SettingsUtil.ts" />
+/// <reference path="../../Library/LibraryUtil.ts" />
+
 /// <reference path="../Server/AgoraStreamer.ts" />
 /// <reference path="../Server/ContextUtil.ts" />
-/// <reference path="../Server/LibraryUtil.ts" />
 /// <reference path="../Server/GenerateUtil.ts" />
 /// <reference path="../Server/ParamsUtil.ts" />
 
@@ -147,7 +148,7 @@ Read a document by name:
 		}
 		const { title, short, long } = await DocumentWorkshop.describeContent(params, data);
 		const result = { ...entry, title, short, long };
-		const newName = LibraryUtil.buildName(entry.time, title);
+		const newName = LibraryUtil.buildDatedName(entry.time, title);
 		if (newName != name && await LibraryUtil.getEntry<DocumentEntry>(DocumentWorkshop.cataloguePath, newName) == null) {
 			const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
 			await NodeUtil.rename(documentPath, newPath);
@@ -309,7 +310,7 @@ Read a document by name:
 		const dot = newName.lastIndexOf(".");
 		const typed = dot > 0 ? newName.slice(0, dot) : newName;
 		const ext = dot > 0 ? newName.slice(dot + 1) : entry.ext;
-		const name = LibraryUtil.buildName(entry.time, typed);
+		const name = LibraryUtil.buildDatedName(entry.time, typed);
 		if (name != oldName && await LibraryUtil.getEntry<DocumentEntry>(DocumentWorkshop.cataloguePath, name)) {
 			return null;
 		}

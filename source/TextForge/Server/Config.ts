@@ -1,5 +1,5 @@
 /// <reference path="../../Common/NodeUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
+/// <reference path="../../Library/SettingsUtil.ts" />
 
 namespace TextForgeServerConfig {
 	export function getRootPath(): string {

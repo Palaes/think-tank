@@ -1,8 +1,8 @@
 /// <reference path="../../Common/Globals.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
 
+/// <reference path="../../Library/SettingsUtil.ts" />
 /// <reference path="../Workshop/IdeaWorkshop.ts" />
 
 /// <reference path="ArkUtil.ts" />

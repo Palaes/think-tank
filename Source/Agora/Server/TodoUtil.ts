@@ -1,8 +1,8 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 
-/// <reference path="LibraryUtil.ts" />
+/// <reference path="../../Library/SettingsUtil.ts" />
+/// <reference path="../../Library/LibraryUtil.ts" />
 
 namespace TodoUtil {
 	const todoPath = SettingsUtil.getLocation("/ThinkTank/Agora/TODOs");

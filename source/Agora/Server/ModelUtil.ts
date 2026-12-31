@@ -1,6 +1,6 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
+/// <reference path="../../Library/SettingsUtil.ts" />
 
 interface ModelParams {
 	APIType: string;

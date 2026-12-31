@@ -1,12 +1,13 @@
 /// <reference path="../../Common/NodeUtil.ts" />
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
 /// <reference path="../../Common/DateUtil.ts" />
 /// <reference path="../../Common/TextUtil.ts" />
 
+/// <reference path="../../Library/SettingsUtil.ts" />
+/// <reference path="../../Library/LibraryUtil.ts" />
+
 /// <reference path="../Server/AgoraStreamer.ts" />
 /// <reference path="../Server/ContextUtil.ts" />
-/// <reference path="../Server/LibraryUtil.ts" />
 /// <reference path="../Server/GenerateUtil.ts" />
 /// <reference path="../Server/ParamsUtil.ts" />
 
@@ -299,7 +300,7 @@ Check a Prisms generation:
 		}
 		const described = await describeContent(params, image);
 		const result = { ...entry, title: described.title, short: described.short, long: described.long };
-		const newName = LibraryUtil.buildName(entry.time, described.title);
+		const newName = LibraryUtil.buildDatedName(entry.time, described.title);
 		if (newName != name && await LibraryUtil.getEntry<ImageCatalogueEntry>(cataloguePath, newName) == null) {
 			await moveEntryFiles(name, newName, entry.ext);
 			await LibraryUtil.removeEntry(cataloguePath, name);
@@ -438,7 +439,7 @@ Check a Prisms generation:
 		if (entry == null) {
 			return null;
 		}
-		const name = LibraryUtil.buildName(entry.time, newName);
+		const name = LibraryUtil.buildDatedName(entry.time, newName);
 		if (name != oldName && await LibraryUtil.getEntry<ImageCatalogueEntry>(cataloguePath, name)) {
 			return null;
 		}

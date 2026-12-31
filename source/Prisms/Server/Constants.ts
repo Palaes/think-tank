@@ -1,5 +1,6 @@
 /// <reference path="../../Common/FileUtil.ts" />
-/// <reference path="../../Common/SettingsUtil.ts" />
+/// <reference path="../../Library/SettingsUtil.ts" />
+
 /// <reference path="./Types.ts" />
 
 // Default ports

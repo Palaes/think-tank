@@ -1,4 +1,4 @@
-/// <reference path="../../Common/SettingsUtil.ts" />
+/// <reference path="../../Library/SettingsUtil.ts" />
 
 namespace TextForgeConfig {
 	export function getRCPath(): string {

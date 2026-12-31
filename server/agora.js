@@ -307,6 +307,119 @@ var FileUtil;
         return null;
     }
 })(FileUtil || (FileUtil = {}));
+var ServerUtil;
+(function (ServerUtil) {
+    function sendError(response, status, message, error) {
+        if (response.headersSent) {
+            response.end(`\n\n[Error: ${message}]`);
+        }
+        else {
+            response.writeHead(status, CTTEXT);
+            response.end(message);
+        }
+        console.error(message);
+        console.error(error);
+    }
+    async function handleWith(request, response, handler) {
+        let requestText;
+        try {
+            requestText = await StreamUtil.decode(request);
+        }
+        catch (error) {
+            sendError(response, 400, "unable to decode request text", error);
+            return;
+        }
+        let requestData;
+        const contentType = request.headers["content-type"];
+        if (contentType == null) {
+            if (requestText.length) {
+                sendError(response, 400, "content type missing for body", null);
+                return;
+            }
+        }
+        else if (contentType.toLowerCase().includes("json")) {
+            try {
+                requestData = JSON.parse(requestText);
+            }
+            catch (error) {
+                sendError(response, 400, "unable to parse request JSON", error);
+                return;
+            }
+        }
+        else if (contentType.toLowerCase().includes("text")) {
+            requestData = requestText;
+        }
+        else {
+            sendError(response, 400, "wrong content type", contentType);
+            return;
+        }
+        let responseData;
+        try {
+            responseData = await handler(requestData, response, request);
+        }
+        catch (error) {
+            sendError(response, 500, "internal server error", error);
+            return;
+        }
+        if (response.headersSent) {
+        }
+        else if (typeof responseData == "string") {
+            response.writeHead(200, CTTEXT);
+            response.end(responseData);
+        }
+        else if (responseData) {
+            response.writeHead(200, CTJSON);
+            response.end(JSON.stringify(responseData));
+        }
+        else {
+            sendError(response, 500, "internal server error", "no response data");
+        }
+    }
+    async function handleStatic(response, path) {
+        try {
+            const data = await NodeUtil.readFile(path);
+            response.statusCode = 200;
+            response.end(data);
+        }
+        catch {
+            sendError(response, 404, "static not found", path);
+        }
+    }
+    function ensureSlash(path) {
+        if (path.endsWith("/")) {
+            return path;
+        }
+        return path + "/";
+    }
+    function startServer(port, ...specs) {
+        async function serve(request, response) {
+            const url = new URL("http://" + request.headers.host + request.url);
+            for (const item of specs) {
+                const path = ensureSlash(url.pathname);
+                const route = ensureSlash(item.route);
+                if (path.startsWith(route)) {
+                    if (item.handler) {
+                        await handleWith(request, response, item.handler);
+                    }
+                    else if (item.dir) {
+                        const rest = decodeURIComponent(url.pathname.slice(route.length));
+                        const path = item.dir + (rest || "index.html");
+                        await handleStatic(response, path);
+                    }
+                    return;
+                }
+            }
+            response.statusCode = 404;
+            response.end("not found");
+        }
+        const server = NodeUtil.http.createServer(serve);
+        server.listen(port, event => {
+            console.log("Server started at:");
+            console.log("localhost:" + port);
+        });
+    }
+    ServerUtil.startServer = startServer;
+})(ServerUtil || (ServerUtil = {}));
 var SettingsUtil;
 (function (SettingsUtil) {
     SettingsUtil.homePath = NodeUtil.os.homedir();
@@ -444,119 +557,6 @@ var SettingsUtil;
         return false;
     }
 })(SettingsUtil || (SettingsUtil = {}));
-var ServerUtil;
-(function (ServerUtil) {
-    function sendError(response, status, message, error) {
-        if (response.headersSent) {
-            response.end(`\n\n[Error: ${message}]`);
-        }
-        else {
-            response.writeHead(status, CTTEXT);
-            response.end(message);
-        }
-        console.error(message);
-        console.error(error);
-    }
-    async function handleWith(request, response, handler) {
-        let requestText;
-        try {
-            requestText = await StreamUtil.decode(request);
-        }
-        catch (error) {
-            sendError(response, 400, "unable to decode request text", error);
-            return;
-        }
-        let requestData;
-        const contentType = request.headers["content-type"];
-        if (contentType == null) {
-            if (requestText.length) {
-                sendError(response, 400, "content type missing for body", null);
-                return;
-            }
-        }
-        else if (contentType.toLowerCase().includes("json")) {
-            try {
-                requestData = JSON.parse(requestText);
-            }
-            catch (error) {
-                sendError(response, 400, "unable to parse request JSON", error);
-                return;
-            }
-        }
-        else if (contentType.toLowerCase().includes("text")) {
-            requestData = requestText;
-        }
-        else {
-            sendError(response, 400, "wrong content type", contentType);
-            return;
-        }
-        let responseData;
-        try {
-            responseData = await handler(requestData, response, request);
-        }
-        catch (error) {
-            sendError(response, 500, "internal server error", error);
-            return;
-        }
-        if (response.headersSent) {
-        }
-        else if (typeof responseData == "string") {
-            response.writeHead(200, CTTEXT);
-            response.end(responseData);
-        }
-        else if (responseData) {
-            response.writeHead(200, CTJSON);
-            response.end(JSON.stringify(responseData));
-        }
-        else {
-            sendError(response, 500, "internal server error", "no response data");
-        }
-    }
-    async function handleStatic(response, path) {
-        try {
-            const data = await NodeUtil.readFile(path);
-            response.statusCode = 200;
-            response.end(data);
-        }
-        catch {
-            sendError(response, 404, "static not found", path);
-        }
-    }
-    function ensureSlash(path) {
-        if (path.endsWith("/")) {
-            return path;
-        }
-        return path + "/";
-    }
-    function startServer(port, ...specs) {
-        async function serve(request, response) {
-            const url = new URL("http://" + request.headers.host + request.url);
-            for (const item of specs) {
-                const path = ensureSlash(url.pathname);
-                const route = ensureSlash(item.route);
-                if (path.startsWith(route)) {
-                    if (item.handler) {
-                        await handleWith(request, response, item.handler);
-                    }
-                    else if (item.dir) {
-                        const rest = decodeURIComponent(url.pathname.slice(route.length));
-                        const path = item.dir + (rest || "index.html");
-                        await handleStatic(response, path);
-                    }
-                    return;
-                }
-            }
-            response.statusCode = 404;
-            response.end("not found");
-        }
-        const server = NodeUtil.http.createServer(serve);
-        server.listen(port, event => {
-            console.log("Server started at:");
-            console.log("localhost:" + port);
-        });
-    }
-    ServerUtil.startServer = startServer;
-})(ServerUtil || (ServerUtil = {}));
 var TTSUtil;
 (function (TTSUtil) {
     function createSpeechRequestBody(params, input, format) {
@@ -2185,8 +2185,89 @@ class DateGapHandler {
         return {};
     }
 }
+var TextUtil;
+(function (TextUtil) {
+    async function* trimChunks(stream) {
+        for await (let chunk of stream) {
+            chunk = chunk.trim();
+            if (chunk) {
+                yield chunk;
+            }
+        }
+    }
+    TextUtil.trimChunks = trimChunks;
+    async function* cleanChunks(stream) {
+        for await (let chunk of stream) {
+            yield normalizeTypography(chunk);
+        }
+    }
+    TextUtil.cleanChunks = cleanChunks;
+    ;
+    function shortifyLineNicely(value, sizeLimit) {
+        if (value.length > sizeLimit) {
+            return value
+                .substring(0, sizeLimit)
+                .split(/\s+/)
+                .slice(0, -1)
+                .join(" ")
+                .concat("...");
+        }
+        return value
+            .split(/\s+/)
+            .join(" ");
+    }
+    TextUtil.shortifyLineNicely = shortifyLineNicely;
+    function shortifyTextNicely(value, countLimit, sizeLimit) {
+        const lines = value
+            .split(/\n/)
+            .map(line => line.trim())
+            .filter(Boolean);
+        if (lines.length > countLimit) {
+            lines.splice(countLimit - 1, lines.length - countLimit, "...");
+        }
+        return lines
+            .map(line => shortifyLineNicely(line, sizeLimit))
+            .filter(Boolean)
+            .join("\n");
+    }
+    TextUtil.shortifyTextNicely = shortifyTextNicely;
+    function normalizeLineEndings(input) {
+        return input.replace(/\r\n?/g, "\n");
+    }
+    TextUtil.normalizeLineEndings = normalizeLineEndings;
+    function normalizeBlankLines(input) {
+        return input
+            .replace(/[ \t]+\n/g, "\n")
+            .replace(/\n\n\n+/g, "\n\n")
+            .trim();
+    }
+    TextUtil.normalizeBlankLines = normalizeBlankLines;
+    function normalizeTypography(input) {
+        return input
+            .replace(/[‘’‚‛‹›]/g, "'")
+            .replace(/[“”„‟«»]/g, '"')
+            .replace(/…/g, "...")
+            .replace(/—/g, "–")
+            .replace(/‑/g, "-");
+    }
+    TextUtil.normalizeTypography = normalizeTypography;
+    function normalizeAll(input) {
+        return input
+            .replace(/\r\n?/g, "\n")
+            .replace(/[ \t]+\n/g, "\n")
+            .replace(/\n\n\n+/g, "\n\n")
+            .replace(/[‘’‚‛‹›]/g, "'")
+            .replace(/[“”„‟«»]/g, '"')
+            .replace(/…/g, "...")
+            .replace(/—/g, "–")
+            .replace(/‑/g, "-")
+            .trim();
+    }
+    TextUtil.normalizeAll = normalizeAll;
+})(TextUtil || (TextUtil = {}));
 var LibraryUtil;
 (function (LibraryUtil) {
+    const titleLimit = 80;
     async function ensure(root, defaults) {
         await NodeUtil.makeDir(root, { recursive: true });
         const settingsPath = NodeUtil.getPath(root, "settings.json");
@@ -2216,7 +2297,7 @@ var LibraryUtil;
         return { time, ...parts, index, padded };
     }
     LibraryUtil.nextParts = nextParts;
-    function buildName(time, name) {
+    function buildDatedName(time, name) {
         const date = DateUtil.toLocalDate(time ?? Date.now());
         const clean = LibraryUtil.cleanName(name);
         if (clean) {
@@ -2224,7 +2305,7 @@ var LibraryUtil;
         }
         return date;
     }
-    LibraryUtil.buildName = buildName;
+    LibraryUtil.buildDatedName = buildDatedName;
     function cleanName(value) {
         const trimmed = (value ?? "").trim();
         const match = trimmed.match(/^\d{4}-\d{2}-\d{2}[- ]*(?:(?:excerpt|note)-)?(?:\d+(?=[- ]|$)[- ]*)?(.*)$/);
@@ -2234,6 +2315,111 @@ var LibraryUtil;
         return trimmed;
     }
     LibraryUtil.cleanName = cleanName;
+    function cleanTitle(value) {
+        let result = (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        result = result.replace(/['\u2018\u2019]/g, "");
+        result = result.replace(/[^a-zA-Z0-9]+/g, " ");
+        result = result.trim();
+        result = TextUtil.shortifyLineNicely(result, titleLimit);
+        return result.replace(/[^a-zA-Z0-9]+/g, " ").trim();
+    }
+    LibraryUtil.cleanTitle = cleanTitle;
+    function titleToDashes(title) {
+        return LibraryUtil.cleanTitle(title).replace(/ +/g, "-");
+    }
+    LibraryUtil.titleToDashes = titleToDashes;
+    function dashesToTitle(name) {
+        return (name ?? "").replace(/-+/g, " ").trim();
+    }
+    LibraryUtil.dashesToTitle = dashesToTitle;
+    function cleanDir(dir) {
+        return cleanDirSegments(dir).join("/");
+    }
+    LibraryUtil.cleanDir = cleanDir;
+    function cleanDirSegments(dir) {
+        const result = [];
+        for (const part of (dir ?? "").split(/[\/\\]+/)) {
+            const clean = LibraryUtil.cleanTitle(part);
+            if (clean) {
+                result.push(clean);
+            }
+        }
+        return result;
+    }
+    function buildName(id, dir, title) {
+        const segments = [];
+        for (const segment of cleanDirSegments(dir)) {
+            segments.push(segment.replace(/ +/g, "-"));
+        }
+        const clean = LibraryUtil.cleanTitle(title);
+        if (clean) {
+            segments.push(`${id}-${clean.replace(/ +/g, "-")}`);
+        }
+        else {
+            segments.push(id);
+        }
+        return segments.join("/");
+    }
+    LibraryUtil.buildName = buildName;
+    function parseName(name) {
+        const segments = (name ?? "").split(/[\/\\]+/).filter(Boolean);
+        if (segments.length == 0) {
+            return null;
+        }
+        const last = segments.pop();
+        const match = last.match(/^(\d{4}-\d{2}-\d{2}-\d{5})(?:-(.*))?$/);
+        if (match == null) {
+            return null;
+        }
+        const dirSegments = [];
+        for (const segment of segments) {
+            dirSegments.push(LibraryUtil.dashesToTitle(segment));
+        }
+        return {
+            id: match[1],
+            dir: dirSegments.join("/"),
+            title: LibraryUtil.dashesToTitle(match[2] ?? "")
+        };
+    }
+    LibraryUtil.parseName = parseName;
+    function buildPath(id, dir, title, key, ext) {
+        let result = LibraryUtil.buildName(id, dir, title);
+        if (key) {
+            result += `.${key}`;
+        }
+        if (ext) {
+            result += `.${ext}`;
+        }
+        return result;
+    }
+    LibraryUtil.buildPath = buildPath;
+    function parsePath(path) {
+        const segments = (path ?? "").split(/[\/\\]+/).filter(Boolean);
+        if (segments.length == 0) {
+            return null;
+        }
+        const last = segments.pop();
+        const parts = last.split(".");
+        let base = last;
+        let key = "";
+        let ext = "";
+        if (parts.length >= 3) {
+            ext = parts.pop();
+            key = parts.pop();
+            base = parts.join(".");
+        }
+        else if (parts.length == 2) {
+            ext = parts.pop();
+            base = parts[0];
+        }
+        segments.push(base);
+        const parsed = LibraryUtil.parseName(segments.join("/"));
+        if (parsed == null) {
+            return null;
+        }
+        return { ...parsed, key, ext };
+    }
+    LibraryUtil.parsePath = parsePath;
     async function readEntries(path) {
         const data = await FileUtil.readJSONLocked(path) ?? {};
         return data.entries ?? {};
@@ -2343,86 +2529,6 @@ var ArkUtil;
     }
     ArkUtil.removeArk = removeArk;
 })(ArkUtil || (ArkUtil = {}));
-var TextUtil;
-(function (TextUtil) {
-    async function* trimChunks(stream) {
-        for await (let chunk of stream) {
-            chunk = chunk.trim();
-            if (chunk) {
-                yield chunk;
-            }
-        }
-    }
-    TextUtil.trimChunks = trimChunks;
-    async function* cleanChunks(stream) {
-        for await (let chunk of stream) {
-            yield normalizeTypography(chunk);
-        }
-    }
-    TextUtil.cleanChunks = cleanChunks;
-    ;
-    function shortifyLineNicely(value, sizeLimit) {
-        if (value.length > sizeLimit) {
-            return value
-                .substring(0, sizeLimit)
-                .split(/\s+/)
-                .slice(0, -1)
-                .join(" ")
-                .concat("...");
-        }
-        return value
-            .split(/\s+/)
-            .join(" ");
-    }
-    TextUtil.shortifyLineNicely = shortifyLineNicely;
-    function shortifyTextNicely(value, countLimit, sizeLimit) {
-        const lines = value
-            .split(/\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-        if (lines.length > countLimit) {
-            lines.splice(countLimit - 1, lines.length - countLimit, "...");
-        }
-        return lines
-            .map(line => shortifyLineNicely(line, sizeLimit))
-            .filter(Boolean)
-            .join("\n");
-    }
-    TextUtil.shortifyTextNicely = shortifyTextNicely;
-    function normalizeLineEndings(input) {
-        return input.replace(/\r\n?/g, "\n");
-    }
-    TextUtil.normalizeLineEndings = normalizeLineEndings;
-    function normalizeBlankLines(input) {
-        return input
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n\n\n+/g, "\n\n")
-            .trim();
-    }
-    TextUtil.normalizeBlankLines = normalizeBlankLines;
-    function normalizeTypography(input) {
-        return input
-            .replace(/[‘’‚‛‹›]/g, "'")
-            .replace(/[“”„‟«»]/g, '"')
-            .replace(/…/g, "...")
-            .replace(/—/g, "–")
-            .replace(/‑/g, "-");
-    }
-    TextUtil.normalizeTypography = normalizeTypography;
-    function normalizeAll(input) {
-        return input
-            .replace(/\r\n?/g, "\n")
-            .replace(/[ \t]+\n/g, "\n")
-            .replace(/\n\n\n+/g, "\n\n")
-            .replace(/[‘’‚‛‹›]/g, "'")
-            .replace(/[“”„‟«»]/g, '"')
-            .replace(/…/g, "...")
-            .replace(/—/g, "–")
-            .replace(/‑/g, "-")
-            .trim();
-    }
-    TextUtil.normalizeAll = normalizeAll;
-})(TextUtil || (TextUtil = {}));
 var ContextUtil;
 (function (ContextUtil) {
     const chatsPath = SettingsUtil.getLocation("/ThinkTank/Agora/Chats");
@@ -4375,7 +4481,7 @@ Check a Prisms generation:
         }
         const described = await describeContent(params, image);
         const result = { ...entry, title: described.title, short: described.short, long: described.long };
-        const newName = LibraryUtil.buildName(entry.time, described.title);
+        const newName = LibraryUtil.buildDatedName(entry.time, described.title);
         if (newName != name && await LibraryUtil.getEntry(ImageWorkshop.cataloguePath, newName) == null) {
             await moveEntryFiles(name, newName, entry.ext);
             await LibraryUtil.removeEntry(ImageWorkshop.cataloguePath, name);
@@ -4507,7 +4613,7 @@ Check a Prisms generation:
         if (entry == null) {
             return null;
         }
-        const name = LibraryUtil.buildName(entry.time, newName);
+        const name = LibraryUtil.buildDatedName(entry.time, newName);
         if (name != oldName && await LibraryUtil.getEntry(ImageWorkshop.cataloguePath, name)) {
             return null;
         }
@@ -7855,7 +7961,7 @@ Read a document by name:
         }
         const { title, short, long } = await DocumentWorkshop.describeContent(params, data);
         const result = { ...entry, title, short, long };
-        const newName = LibraryUtil.buildName(entry.time, title);
+        const newName = LibraryUtil.buildDatedName(entry.time, title);
         if (newName != name && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, newName) == null) {
             const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
             await NodeUtil.rename(documentPath, newPath);
@@ -8009,7 +8115,7 @@ Read a document by name:
         const dot = newName.lastIndexOf(".");
         const typed = dot > 0 ? newName.slice(0, dot) : newName;
         const ext = dot > 0 ? newName.slice(dot + 1) : entry.ext;
-        const name = LibraryUtil.buildName(entry.time, typed);
+        const name = LibraryUtil.buildDatedName(entry.time, typed);
         if (name != oldName && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name)) {
             return null;
         }
