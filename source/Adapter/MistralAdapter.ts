@@ -76,37 +76,6 @@ namespace MistralAdapter {
 		return TTSUtil.synthesize(MistralAdapter, params, input, format, sink, signal);
 	}
 
-	function float32ToInt16(buffer: any): Uint8Array {
-		const count = Math.floor(buffer.length / 4);
-		const result = Buffer.alloc(count * 2);
-		for (let index = 0; index < count; ++index) {
-			const value = Math.max(-1, Math.min(1, buffer.readFloatLE(index * 4)));
-			result.writeInt16LE(Math.round(value < 0 ? value * 32768 : value * 32767), index * 2);
-		}
-		return result;
-	}
-
-	function extractContent(value: any): { thinking: string, content: string } {
-		let thinking = "";
-		let content = "";
-		if (typeof value == "string") {
-			content = value;
-		} else if (Array.isArray(value)) {
-			for (const part of value) {
-				if (part.type == "text") {
-					content += part.text ?? "";
-				} else if (part.type == "thinking") {
-					for (const chunk of part.thinking ?? []) {
-						if (chunk.text) {
-							thinking += chunk.text;
-						}
-					}
-				}
-			}
-		}
-		return { thinking, content };
-	}
-
 	function convertMessage(message: ChatMessage): any {
 		if (message.images == null || message.images.length == 0) {
 			return { role: message.role, content: message.content };
@@ -135,5 +104,36 @@ namespace MistralAdapter {
 			return "image/webp";
 		}
 		return "image/png";
+	}
+
+	function extractContent(value: any): { thinking: string, content: string } {
+		let thinking = "";
+		let content = "";
+		if (typeof value == "string") {
+			content = value;
+		} else if (Array.isArray(value)) {
+			for (const part of value) {
+				if (part.type == "text") {
+					content += part.text ?? "";
+				} else if (part.type == "thinking") {
+					for (const chunk of part.thinking ?? []) {
+						if (chunk.text) {
+							thinking += chunk.text;
+						}
+					}
+				}
+			}
+		}
+		return { thinking, content };
+	}
+
+	function float32ToInt16(buffer: any): Uint8Array {
+		const count = Math.floor(buffer.length / 4);
+		const result = Buffer.alloc(count * 2);
+		for (let index = 0; index < count; ++index) {
+			const value = Math.max(-1, Math.min(1, buffer.readFloatLE(index * 4)));
+			result.writeInt16LE(Math.round(value < 0 ? value * 32768 : value * 32767), index * 2);
+		}
+		return result;
 	}
 }

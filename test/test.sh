@@ -1,0 +1,1 @@
+tsc -p test/common.parser.test.json && node test/common.parser.test.js

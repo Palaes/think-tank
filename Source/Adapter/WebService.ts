@@ -6,7 +6,7 @@
 /// <reference path="OllamaAdapter.ts" />
 
 namespace WebService {
-	const adapters = {
+	const adapters: Dict<WebAdapter> = {
 		"default": OllamaAdapter,
 		"ollama": OllamaAdapter
 	};

@@ -2205,8 +2205,8 @@ var DTCLIAdapter;
             model: params.model,
             refinerModel: params.refinerModel,
             refinerStart: params.refinerStart,
-            loras: params.loras.filter(lora => lora.file).map(convertLoRATo),
-            controls: params.controls.filter(control => control.file).map(convertControlTo),
+            loras: params.loras.map(convertLoRATo),
+            controls: params.controls.map(convertControlTo),
             sampler: samplerNames.indexOf(params.sampler),
             steps: params.steps,
             guidanceScale: params.cfg,
@@ -2261,8 +2261,8 @@ var DTCLIAdapter;
             model: data.model,
             refinerModel: data.refinerModel,
             refinerStart: data.refinerStart,
-            loras: (data.loras ?? []).filter(lora => lora.file).map(convertLoRAFrom),
-            controls: (data.controls ?? []).filter(control => control.file).map(convertControlFrom),
+            loras: data.loras ? data.loras.map(convertLoRAFrom) : [],
+            controls: data.controls ? data.controls.map(convertControlFrom) : [],
             sampler: samplerNames[data.sampler],
             steps: data.steps,
             cfg: data.guidanceScale,
@@ -2373,12 +2373,14 @@ var DTCLIAdapter;
             return await spawn(tool, args, outputPath, onProgress, signal);
         }
         finally {
-            if (data.inputImage && data.inputMode == "raw") {
-                try {
-                    await NodeUtil.remove(`${outputPath}.input.png`);
-                }
-                catch {
-                    console.warn(`input image removed while generating`);
+            if (data.inputImage) {
+                if (data.inputMode == "raw") {
+                    try {
+                        await NodeUtil.remove(`${outputPath}.input.png`);
+                    }
+                    catch {
+                        console.warn(`input image removed while generating`);
+                    }
                 }
             }
         }
@@ -2408,9 +2410,9 @@ var DTCLIAdapter;
         }
     }
     function parseProgress(text) {
-        let match = text.match(/(\d+(?:\.\d+)?)\s?%/);
+        let match = text.match(/(\d+)(?:\.\d+)?\s?%/);
         if (match) {
-            return `${Math.floor(parseFloat(match[1]))} %`;
+            return `${match[1]} %`;
         }
         match = text.match(/(\d+)\s?\/\s?(\d+)/);
         if (match) {
