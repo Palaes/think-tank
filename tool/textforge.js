@@ -118,31 +118,39 @@ var NodeUtil;
     }
     NodeUtil.readDir = readDir;
     async function makeDir(path, options) {
-        return NodeUtil.fs.promises.mkdir(path, options);
+        return NodeUtil.fs.promises.mkdir(path, { recursive: true, ...options });
     }
     NodeUtil.makeDir = makeDir;
     async function readFile(path, encoding) {
         return NodeUtil.fs.promises.readFile(path, encoding);
     }
     NodeUtil.readFile = readFile;
-    async function writeFile(path, content, encoding) {
-        return NodeUtil.fs.promises.writeFile(path, content, encoding);
+    async function writeFile(destination, content, encoding) {
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
+        return NodeUtil.fs.promises.writeFile(destination, content, encoding);
     }
     NodeUtil.writeFile = writeFile;
-    async function appendFile(path, content, encoding) {
-        return NodeUtil.fs.promises.appendFile(path, content, encoding);
+    async function appendFile(destination, content, encoding) {
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
+        return NodeUtil.fs.promises.appendFile(destination, content, encoding);
     }
     NodeUtil.appendFile = appendFile;
     async function copy(source, destination, options) {
-        return NodeUtil.fs.promises.cp(source, destination, options);
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
+        return NodeUtil.fs.promises.cp(source, destination, { force: false, errorOnExist: true, recursive: true, ...options });
     }
     NodeUtil.copy = copy;
     async function rename(source, destination) {
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
         return NodeUtil.fs.promises.rename(source, destination);
     }
     NodeUtil.rename = rename;
     async function remove(path, options) {
-        return NodeUtil.fs.promises.rm(path, options);
+        return NodeUtil.fs.promises.rm(path, { recursive: true, ...options });
     }
     NodeUtil.remove = remove;
     NodeUtil.http = require("http");
@@ -311,19 +319,16 @@ var SettingsUtil;
     const configDir = NodeUtil.getPath(SettingsUtil.homePath, ".config", "think-tank");
     const configPath = NodeUtil.getPath(configDir, "locations.json");
     function getLocation(local) {
-        const locations = readJSONSync(configPath) ?? {};
+        let locations;
+        try {
+            locations = JSON.parse(NodeUtil.fs.readFileSync(configPath, ENCODING));
+        }
+        catch {
+            locations = {};
+        }
         return resolveLocation(locations, local);
     }
     SettingsUtil.getLocation = getLocation;
-    function readJSONSync(path) {
-        try {
-            return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
-        }
-        catch {
-            console.warn(`unable to read ${path}`);
-        }
-        return null;
-    }
     function resolveLocation(locations, local) {
         const headParts = local.split(/(\/)/);
         const tailParts = [];
@@ -332,7 +337,7 @@ var SettingsUtil;
             const tailString = tailParts.join("");
             if (headString) {
                 if (headString in locations) {
-                    return `${locations[headString]}${tailString}`;
+                    return NodeUtil.getPath(locations[headString], tailString);
                 }
                 else {
                     tailParts.unshift(headParts.pop());
@@ -350,7 +355,6 @@ var SettingsUtil;
             if (settings == null) {
                 await FileUtil.writeJSONRAW(path, defaults);
             }
-            return mergeAll(defaults, settings);
         }
         finally {
             lock.release();
@@ -358,42 +362,50 @@ var SettingsUtil;
     }
     SettingsUtil.ensure = ensure;
     async function read(path, defaults) {
-        return mergeAll(defaults, await FileUtil.readJSONLocked(path));
+        const settings = await FileUtil.readJSONRAW(path) ?? {};
+        return merge(defaults, settings);
     }
     SettingsUtil.read = read;
     async function edit(path, overrides, defaults) {
         const lock = await FileUtil.lock(path);
         try {
             const settings = await FileUtil.readJSONRAW(path) ?? {};
-            const merged = mergeTwo(settings, pruneNulls(settings, overrides));
+            const merged = merge(settings, overrides);
             await FileUtil.writeJSONRAW(path, merged);
-            return mergeAll(defaults, merged);
+            return merge(defaults, merged);
         }
         finally {
             lock.release();
         }
     }
     SettingsUtil.edit = edit;
-    function pruneNulls(target, overrides) {
-        const result = {};
-        for (const key in overrides) {
-            const value = overrides[key];
-            if (value == null) {
-                if (isObject(target)) {
-                    delete target[key];
+    function merge(...values) {
+        let result = {};
+        for (const value of values) {
+            if (isPOD(value)) {
+                if (isPOD(result)) {
+                    for (const key in value) {
+                        const merged = merge(result[key], value[key]);
+                        if (merged == null) {
+                            delete result[key];
+                        }
+                        else {
+                            result[key] = merged;
+                        }
+                    }
+                }
+                else {
+                    result = merge(value);
                 }
             }
-            else if (isObject(value)) {
-                const child = isObject(target) ? target[key] : null;
-                result[key] = pruneNulls(isObject(child) ? child : null, value);
-            }
             else {
-                result[key] = value;
+                result = value;
             }
         }
         return result;
     }
-    function isObject(value) {
+    SettingsUtil.merge = merge;
+    function isPOD(value) {
         if (value == null) {
             return false;
         }
@@ -401,45 +413,6 @@ var SettingsUtil;
             return false;
         }
         return typeof value == "object";
-    }
-    function mergeAll(...layers) {
-        let result;
-        for (const layer of layers) {
-            if (layer == null) {
-                continue;
-            }
-            result = mergeTwo(result, layer);
-        }
-        return result;
-    }
-    SettingsUtil.mergeAll = mergeAll;
-    function mergeTwo(a, b) {
-        if (bothPO(a, b)) {
-            const result = { ...a };
-            for (const key in b) {
-                result[key] = mergeTwo(a[key], b[key]);
-            }
-            return result;
-        }
-        return b;
-    }
-    SettingsUtil.mergeTwo = mergeTwo;
-    function bothPO(a, b) {
-        if (a == null) {
-            return false;
-        }
-        if (typeof a == "object") {
-            if (typeof b == "object") {
-                if (Array.isArray(a)) {
-                    return false;
-                }
-                if (Array.isArray(b)) {
-                    return false;
-                }
-                return true;
-            }
-        }
-        return false;
     }
 })(SettingsUtil || (SettingsUtil = {}));
 var TextForgeConfig;

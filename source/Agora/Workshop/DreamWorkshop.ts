@@ -79,7 +79,7 @@ Dream from your memories:
 	export async function resolveSettings(arkName: string): Promise<DreamSettings> {
 		const global = await DreamWorkshop.readSettings();
 		const ark = await ArkUtil.readArkSettings(arkName);
-		return SettingsUtil.mergeAll(global, ark.dream);
+		return SettingsUtil.merge(global, ark.dream);
 	}
 
 	export async function scheduleArk(arkName: string): Promise<void> {

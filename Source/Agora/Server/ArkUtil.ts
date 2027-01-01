@@ -48,7 +48,7 @@ namespace ArkUtil {
 	}
 
 	export async function getArkNames(): Promise<string[]> {
-		return LibraryUtil.listFoldersWithSettings(arksPath);
+		return FolderLibrary.listFolders(arksPath);
 	}
 
 	// support codes for settings UI

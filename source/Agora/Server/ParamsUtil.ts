@@ -40,7 +40,7 @@ namespace ParamsUtil {
 		const workshops = await WorkshopUtil.getSettings();
 		const globalSettings = await ChatUtil.readGlobalSettings();
 		const chatSettings = await ChatUtil.readChatSettings(chatID);
-		return applyMemberDefaults(SettingsUtil.mergeAll(workshops, globalSettings, chatSettings, { chatID }));
+		return applyMemberDefaults(SettingsUtil.merge(workshops, globalSettings, chatSettings, { chatID }));
 	}
 
 	export async function getCombinedSettings(chatID: string): Promise<CombinedSettings> {
@@ -53,7 +53,7 @@ namespace ParamsUtil {
 		const workshops = await WorkshopUtil.getSettings();
 		const globalSettings = await ChatUtil.readGlobalSettings();
 		const chatSettings = await ChatUtil.readChatSettings(chatID);
-		return applyMemberDefaults(SettingsUtil.mergeAll(workshops, globalSettings, chatSettings, { chatID, models, handler }));
+		return applyMemberDefaults(SettingsUtil.merge(workshops, globalSettings, chatSettings, { chatID, models, handler }));
 	}
 
 	export async function getCombinedParams(chatID: string, handler: AgoraStreamer, arkName?: string): Promise<CombinedParams> {
@@ -68,7 +68,7 @@ namespace ParamsUtil {
 		const models = await ModelUtil.readModels();
 		const workshops = await WorkshopUtil.getSettings();
 		const globalSettings = await ChatUtil.readGlobalSettings();
-		return applyMemberDefaults(SettingsUtil.mergeAll(workshops, globalSettings, { chatID: "global", models, handler }));
+		return applyMemberDefaults(SettingsUtil.merge(workshops, globalSettings, { chatID: "global", models, handler }));
 	}
 
 	// a chat always has the user and its own ark, even before the first call
@@ -85,11 +85,11 @@ namespace ParamsUtil {
 		const settings: any = baseSettings;
 		const arkSettings = await ArkUtil.readArkSettings(arkName);
 		const chatSettings = await ChatUtil.readChatSettings(settings.chatID);
-		return applyMemberDefaults(SettingsUtil.mergeAll(baseSettings, arkSettings, chatSettings, { arkName }));
+		return applyMemberDefaults(SettingsUtil.merge(baseSettings, arkSettings, chatSettings, { arkName }));
 	}
 
 	export async function setArkSettings<Type>(baseSettings: Type, arkName: string): Promise<Type> {
 		const arkSettings = await ArkUtil.readArkSettings(arkName);
-		return SettingsUtil.mergeAll(baseSettings, arkSettings, { arkName });
+		return SettingsUtil.merge(baseSettings, arkSettings, { arkName });
 	}
 }

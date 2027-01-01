@@ -300,7 +300,7 @@ Check a Prisms generation:
 		}
 		const described = await describeContent(params, image);
 		const result = { ...entry, title: described.title, short: described.short, long: described.long };
-		const newName = LibraryUtil.buildDatedName(entry.time, described.title);
+		const newName = LibraryUtil.datedName(entry.time, described.title);
 		if (newName != name && await LibraryUtil.getEntry<ImageCatalogueEntry>(cataloguePath, newName) == null) {
 			await moveEntryFiles(name, newName, entry.ext);
 			await LibraryUtil.removeEntry(cataloguePath, name);
@@ -439,7 +439,7 @@ Check a Prisms generation:
 		if (entry == null) {
 			return null;
 		}
-		const name = LibraryUtil.buildDatedName(entry.time, newName);
+		const name = LibraryUtil.datedName(entry.time, newName);
 		if (name != oldName && await LibraryUtil.getEntry<ImageCatalogueEntry>(cataloguePath, name)) {
 			return null;
 		}

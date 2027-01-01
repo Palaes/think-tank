@@ -148,7 +148,7 @@ Read a document by name:
 		}
 		const { title, short, long } = await DocumentWorkshop.describeContent(params, data);
 		const result = { ...entry, title, short, long };
-		const newName = LibraryUtil.buildDatedName(entry.time, title);
+		const newName = LibraryUtil.datedName(entry.time, title);
 		if (newName != name && await LibraryUtil.getEntry<DocumentEntry>(DocumentWorkshop.cataloguePath, newName) == null) {
 			const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
 			await NodeUtil.rename(documentPath, newPath);
@@ -310,7 +310,7 @@ Read a document by name:
 		const dot = newName.lastIndexOf(".");
 		const typed = dot > 0 ? newName.slice(0, dot) : newName;
 		const ext = dot > 0 ? newName.slice(dot + 1) : entry.ext;
-		const name = LibraryUtil.buildDatedName(entry.time, typed);
+		const name = LibraryUtil.datedName(entry.time, typed);
 		if (name != oldName && await LibraryUtil.getEntry<DocumentEntry>(DocumentWorkshop.cataloguePath, name)) {
 			return null;
 		}

@@ -16,39 +16,49 @@ namespace NodeUtil {
 	export const fs = require("fs");
 
 	export async function access(path: string) {
-		return NodeUtil.fs.promises.access(path);
+		return fs.promises.access(path);
 	}
 
 	export async function readDir(path: string) {
-		return NodeUtil.fs.promises.readdir(path);
+		return fs.promises.readdir(path);
 	}
 
 	export async function makeDir(path: string, options?: any) {
-		return NodeUtil.fs.promises.mkdir(path, options);
+		return fs.promises.mkdir(path, { recursive: true, ...options });
 	}
 
 	export async function readFile(path: string, encoding?: string) {
-		return NodeUtil.fs.promises.readFile(path, encoding);
+		return fs.promises.readFile(path, encoding);
 	}
 
-	export async function writeFile(path: string, content: any, encoding?: string) {
-		return NodeUtil.fs.promises.writeFile(path, content, encoding);
+	// TODO: Is this the right place to ensure enclosing folder?
+	export async function writeFile(destination: string, content: any, encoding?: string) {
+		const dir = path.dirname(destination);
+		await fs.promises.mkdir(dir, { recursive: true });
+		return fs.promises.writeFile(destination, content, encoding);
 	}
 
-	export async function appendFile(path: string, content: string, encoding?: string) {
-		return NodeUtil.fs.promises.appendFile(path, content, encoding);
+	// TODO: Is this the right place to ensure enclosing folder?
+	export async function appendFile(destination: string, content: string, encoding?: string) {
+		const dir = path.dirname(destination);
+		await fs.promises.mkdir(dir, { recursive: true });
+		return fs.promises.appendFile(destination, content, encoding);
 	}
 
 	export async function copy(source: string, destination: string, options?: any) {
-		return NodeUtil.fs.promises.cp(source, destination, options);
+		const dir = path.dirname(destination);
+		await fs.promises.mkdir(dir, { recursive: true });
+		return fs.promises.cp(source, destination, { force: false, errorOnExist: true, recursive: true, ...options });
 	}
 
 	export async function rename(source: string, destination: string) {
-		return NodeUtil.fs.promises.rename(source, destination);
+		const dir = path.dirname(destination);
+		await fs.promises.mkdir(dir, { recursive: true });
+		return fs.promises.rename(source, destination);
 	}
 
 	export async function remove(path: string, options?: any) {
-		return NodeUtil.fs.promises.rm(path, options);
+		return fs.promises.rm(path, { recursive: true, ...options });
 	}
 
 	export const http = require("http");

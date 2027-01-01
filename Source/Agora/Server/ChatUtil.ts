@@ -101,7 +101,7 @@ namespace ChatUtil {
 
 	export async function getChatMetas(): Promise<ChatMeta[]> {
 		const result = [];
-		for (const chatID of await LibraryUtil.listFoldersWithSettings(chatsPath)) {
+		for (const chatID of await FolderLibrary.listFolders(chatsPath)) {
 			const settingsPath = NodeUtil.getPath(chatsPath, chatID, "settings.json");
 			const settingsData = await FileUtil.readJSONLocked(settingsPath);
 			if (settingsData) {
@@ -151,7 +151,9 @@ namespace ChatUtil {
 	}
 
 	async function createMeta(): Promise<ChatMeta> {
-		const { year, month, day, time, padded } = await LibraryUtil.nextParts(globalSettingsPath);
+		const time = Date.now();
+		const id = await LibraryUtil.nextID(globalSettingsPath);
+		const [ year, month, day, padded ] = id.split("-");
 		return {
 			chatID: `${year}-${month}-${day}-${padded}`,
 			title: `Chat ${year}-${month} ${padded}`,

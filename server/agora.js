@@ -118,31 +118,39 @@ var NodeUtil;
     }
     NodeUtil.readDir = readDir;
     async function makeDir(path, options) {
-        return NodeUtil.fs.promises.mkdir(path, options);
+        return NodeUtil.fs.promises.mkdir(path, { recursive: true, ...options });
     }
     NodeUtil.makeDir = makeDir;
     async function readFile(path, encoding) {
         return NodeUtil.fs.promises.readFile(path, encoding);
     }
     NodeUtil.readFile = readFile;
-    async function writeFile(path, content, encoding) {
-        return NodeUtil.fs.promises.writeFile(path, content, encoding);
+    async function writeFile(destination, content, encoding) {
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
+        return NodeUtil.fs.promises.writeFile(destination, content, encoding);
     }
     NodeUtil.writeFile = writeFile;
-    async function appendFile(path, content, encoding) {
-        return NodeUtil.fs.promises.appendFile(path, content, encoding);
+    async function appendFile(destination, content, encoding) {
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
+        return NodeUtil.fs.promises.appendFile(destination, content, encoding);
     }
     NodeUtil.appendFile = appendFile;
     async function copy(source, destination, options) {
-        return NodeUtil.fs.promises.cp(source, destination, options);
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
+        return NodeUtil.fs.promises.cp(source, destination, { force: false, errorOnExist: true, recursive: true, ...options });
     }
     NodeUtil.copy = copy;
     async function rename(source, destination) {
+        const dir = NodeUtil.path.dirname(destination);
+        await NodeUtil.fs.promises.mkdir(dir, { recursive: true });
         return NodeUtil.fs.promises.rename(source, destination);
     }
     NodeUtil.rename = rename;
     async function remove(path, options) {
-        return NodeUtil.fs.promises.rm(path, options);
+        return NodeUtil.fs.promises.rm(path, { recursive: true, ...options });
     }
     NodeUtil.remove = remove;
     NodeUtil.http = require("http");
@@ -426,19 +434,16 @@ var SettingsUtil;
     const configDir = NodeUtil.getPath(SettingsUtil.homePath, ".config", "think-tank");
     const configPath = NodeUtil.getPath(configDir, "locations.json");
     function getLocation(local) {
-        const locations = readJSONSync(configPath) ?? {};
+        let locations;
+        try {
+            locations = JSON.parse(NodeUtil.fs.readFileSync(configPath, ENCODING));
+        }
+        catch {
+            locations = {};
+        }
         return resolveLocation(locations, local);
     }
     SettingsUtil.getLocation = getLocation;
-    function readJSONSync(path) {
-        try {
-            return JSON.parse(NodeUtil.fs.readFileSync(path, ENCODING));
-        }
-        catch {
-            console.warn(`unable to read ${path}`);
-        }
-        return null;
-    }
     function resolveLocation(locations, local) {
         const headParts = local.split(/(\/)/);
         const tailParts = [];
@@ -447,7 +452,7 @@ var SettingsUtil;
             const tailString = tailParts.join("");
             if (headString) {
                 if (headString in locations) {
-                    return `${locations[headString]}${tailString}`;
+                    return NodeUtil.getPath(locations[headString], tailString);
                 }
                 else {
                     tailParts.unshift(headParts.pop());
@@ -465,7 +470,6 @@ var SettingsUtil;
             if (settings == null) {
                 await FileUtil.writeJSONRAW(path, defaults);
             }
-            return mergeAll(defaults, settings);
         }
         finally {
             lock.release();
@@ -473,42 +477,50 @@ var SettingsUtil;
     }
     SettingsUtil.ensure = ensure;
     async function read(path, defaults) {
-        return mergeAll(defaults, await FileUtil.readJSONLocked(path));
+        const settings = await FileUtil.readJSONRAW(path) ?? {};
+        return merge(defaults, settings);
     }
     SettingsUtil.read = read;
     async function edit(path, overrides, defaults) {
         const lock = await FileUtil.lock(path);
         try {
             const settings = await FileUtil.readJSONRAW(path) ?? {};
-            const merged = mergeTwo(settings, pruneNulls(settings, overrides));
+            const merged = merge(settings, overrides);
             await FileUtil.writeJSONRAW(path, merged);
-            return mergeAll(defaults, merged);
+            return merge(defaults, merged);
         }
         finally {
             lock.release();
         }
     }
     SettingsUtil.edit = edit;
-    function pruneNulls(target, overrides) {
-        const result = {};
-        for (const key in overrides) {
-            const value = overrides[key];
-            if (value == null) {
-                if (isObject(target)) {
-                    delete target[key];
+    function merge(...values) {
+        let result = {};
+        for (const value of values) {
+            if (isPOD(value)) {
+                if (isPOD(result)) {
+                    for (const key in value) {
+                        const merged = merge(result[key], value[key]);
+                        if (merged == null) {
+                            delete result[key];
+                        }
+                        else {
+                            result[key] = merged;
+                        }
+                    }
+                }
+                else {
+                    result = merge(value);
                 }
             }
-            else if (isObject(value)) {
-                const child = isObject(target) ? target[key] : null;
-                result[key] = pruneNulls(isObject(child) ? child : null, value);
-            }
             else {
-                result[key] = value;
+                result = value;
             }
         }
         return result;
     }
-    function isObject(value) {
+    SettingsUtil.merge = merge;
+    function isPOD(value) {
         if (value == null) {
             return false;
         }
@@ -516,45 +528,6 @@ var SettingsUtil;
             return false;
         }
         return typeof value == "object";
-    }
-    function mergeAll(...layers) {
-        let result;
-        for (const layer of layers) {
-            if (layer == null) {
-                continue;
-            }
-            result = mergeTwo(result, layer);
-        }
-        return result;
-    }
-    SettingsUtil.mergeAll = mergeAll;
-    function mergeTwo(a, b) {
-        if (bothPO(a, b)) {
-            const result = { ...a };
-            for (const key in b) {
-                result[key] = mergeTwo(a[key], b[key]);
-            }
-            return result;
-        }
-        return b;
-    }
-    SettingsUtil.mergeTwo = mergeTwo;
-    function bothPO(a, b) {
-        if (a == null) {
-            return false;
-        }
-        if (typeof a == "object") {
-            if (typeof b == "object") {
-                if (Array.isArray(a)) {
-                    return false;
-                }
-                if (Array.isArray(b)) {
-                    return false;
-                }
-                return true;
-            }
-        }
-        return false;
     }
 })(SettingsUtil || (SettingsUtil = {}));
 var TTSUtil;
@@ -2185,6 +2158,154 @@ class DateGapHandler {
         return {};
     }
 }
+var LibraryUtil;
+(function (LibraryUtil) {
+    const titleLimit = 80;
+    async function nextIndex(path) {
+        const lock = await FileUtil.lock(path);
+        try {
+            const settings = await FileUtil.readJSONRAW(path) ?? {};
+            settings.lastIndex = (settings.lastIndex ?? 0) + 1;
+            await FileUtil.writeJSONRAW(path, settings);
+            return settings.lastIndex;
+        }
+        finally {
+            lock.release();
+        }
+    }
+    LibraryUtil.nextIndex = nextIndex;
+    async function nextID(path) {
+        const date = DateUtil.toLocalDate(Date.now());
+        const index = await nextIndex(path);
+        const padded = index.toString().padStart(5, "0");
+        return `${date}-${padded}`;
+    }
+    LibraryUtil.nextID = nextID;
+    function cleanName(name) {
+        return name
+            .normalize("NFD")
+            .replace(/[\u0300-\u036F]/g, "")
+            .replace(/[^a-zA-Z0-9/]+/g, " ");
+    }
+    LibraryUtil.cleanName = cleanName;
+    function limitTitle(title) {
+        if (title.length > titleLimit) {
+            return title
+                .substring(0, titleLimit)
+                .split(" ")
+                .slice(0, -1)
+                .join(" ");
+        }
+        return title;
+    }
+    LibraryUtil.limitTitle = limitTitle;
+    function buildPath(id, dir, title, ext) {
+        let result = id;
+        if (dir) {
+            result = `${dir}/${result}`;
+        }
+        if (title) {
+            result = `${result} ${title}`;
+        }
+        if (ext) {
+            result = `${result}.${ext}`;
+        }
+        return NodeUtil.getPath(result);
+    }
+    LibraryUtil.buildPath = buildPath;
+    function parsePath(path) {
+        let id = path;
+        let dir;
+        let title;
+        let ext;
+        let parts = id.split("/");
+        if (parts.length > 1) {
+            id = parts.pop();
+            dir = parts.join("/");
+        }
+        parts = id.split(".");
+        if (parts.length > 1) {
+            id = parts.shift();
+            ext = parts.join(".");
+        }
+        parts = id.split(" ");
+        if (parts.length > 1) {
+            id = parts.shift();
+            title = parts.join(" ");
+        }
+        return { id, dir, title, ext };
+    }
+    LibraryUtil.parsePath = parsePath;
+    function buildName(title, dir) {
+        let result = title;
+        if (dir) {
+            result = `${dir}/${result}`;
+        }
+        return NodeUtil.getPath(result);
+    }
+    LibraryUtil.buildName = buildName;
+    function parseName(name) {
+        let title = cleanName(name);
+        let dir;
+        let parts = title.split("/");
+        if (parts.length > 1) {
+            title = parts.pop();
+            dir = parts.join("/");
+        }
+        title = limitTitle(title);
+        return { title, dir };
+    }
+    LibraryUtil.parseName = parseName;
+})(LibraryUtil || (LibraryUtil = {}));
+var ArkUtil;
+(function (ArkUtil) {
+    const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
+    const defaultSettings = {};
+    async function initialize() {
+        await NodeUtil.makeDir(arksPath, { recursive: true });
+        const arkList = await getArkNames();
+        if (arkList.length) {
+            return;
+        }
+        const arkFolder = NodeUtil.getPath(arksPath, "Nemo");
+        await NodeUtil.makeDir(arkFolder, { recursive: true });
+        const settingsPath = NodeUtil.getPath(arkFolder, "settings.json");
+        await SettingsUtil.edit(settingsPath, {}, {});
+    }
+    ArkUtil.initialize = initialize;
+    async function readArkSettings(arkName) {
+        const settingsPath = NodeUtil.getPath(arksPath, arkName, "settings.json");
+        return SettingsUtil.read(settingsPath, defaultSettings);
+    }
+    ArkUtil.readArkSettings = readArkSettings;
+    async function editArkSettings(arkName, overrides) {
+        const settingsPath = NodeUtil.getPath(arksPath, arkName, "settings.json");
+        return SettingsUtil.edit(settingsPath, overrides, defaultSettings);
+    }
+    ArkUtil.editArkSettings = editArkSettings;
+    async function getArkNames() {
+        return FolderLibrary.listFolders(arksPath);
+    }
+    ArkUtil.getArkNames = getArkNames;
+    async function readRawArkSettings(arkName) {
+        const settingsPath = NodeUtil.getPath(arksPath, arkName, "settings.json");
+        return FileUtil.readJSONLocked(settingsPath);
+    }
+    ArkUtil.readRawArkSettings = readRawArkSettings;
+    async function createArk(name) {
+        const arkFolder = NodeUtil.getPath(arksPath, name);
+        await NodeUtil.makeDir(arkFolder, { recursive: true });
+        const settingsPath = NodeUtil.getPath(arkFolder, "settings.json");
+        await SettingsUtil.edit(settingsPath, {}, {});
+        return name;
+    }
+    ArkUtil.createArk = createArk;
+    async function removeArk(name) {
+        await NodeUtil.remove(NodeUtil.getPath(arksPath, name), { recursive: true });
+        return name;
+    }
+    ArkUtil.removeArk = removeArk;
+})(ArkUtil || (ArkUtil = {}));
 var TextUtil;
 (function (TextUtil) {
     async function* trimChunks(stream) {
@@ -2265,270 +2386,6 @@ var TextUtil;
     }
     TextUtil.normalizeAll = normalizeAll;
 })(TextUtil || (TextUtil = {}));
-var LibraryUtil;
-(function (LibraryUtil) {
-    const titleLimit = 80;
-    async function ensure(root, defaults) {
-        await NodeUtil.makeDir(root, { recursive: true });
-        const settingsPath = NodeUtil.getPath(root, "settings.json");
-        await SettingsUtil.ensure(settingsPath, defaults);
-        const cataloguePath = NodeUtil.getPath(root, "catalogue.json");
-        await SettingsUtil.ensure(cataloguePath, {});
-    }
-    LibraryUtil.ensure = ensure;
-    async function nextIndex(path) {
-        const lock = await FileUtil.lock(path);
-        try {
-            const settings = await FileUtil.readJSONRAW(path) ?? {};
-            settings.lastIndex = (settings.lastIndex ?? 0) + 1;
-            await FileUtil.writeJSONRAW(path, settings);
-            return settings.lastIndex;
-        }
-        finally {
-            lock.release();
-        }
-    }
-    LibraryUtil.nextIndex = nextIndex;
-    async function nextParts(path) {
-        const time = Date.now();
-        const parts = DateUtil.toLocalParts(time);
-        const index = await nextIndex(path);
-        const padded = index.toString().padStart(5, "0");
-        return { time, ...parts, index, padded };
-    }
-    LibraryUtil.nextParts = nextParts;
-    function buildDatedName(time, name) {
-        const date = DateUtil.toLocalDate(time ?? Date.now());
-        const clean = LibraryUtil.cleanName(name);
-        if (clean) {
-            return `${date}-${clean}`;
-        }
-        return date;
-    }
-    LibraryUtil.buildDatedName = buildDatedName;
-    function cleanName(value) {
-        const trimmed = (value ?? "").trim();
-        const match = trimmed.match(/^\d{4}-\d{2}-\d{2}[- ]*(?:(?:excerpt|note)-)?(?:\d+(?=[- ]|$)[- ]*)?(.*)$/);
-        if (match) {
-            return match[1].trim();
-        }
-        return trimmed;
-    }
-    LibraryUtil.cleanName = cleanName;
-    function cleanTitle(value) {
-        let result = (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-        result = result.replace(/['\u2018\u2019]/g, "");
-        result = result.replace(/[^a-zA-Z0-9]+/g, " ");
-        result = result.trim();
-        result = TextUtil.shortifyLineNicely(result, titleLimit);
-        return result.replace(/[^a-zA-Z0-9]+/g, " ").trim();
-    }
-    LibraryUtil.cleanTitle = cleanTitle;
-    function titleToDashes(title) {
-        return LibraryUtil.cleanTitle(title).replace(/ +/g, "-");
-    }
-    LibraryUtil.titleToDashes = titleToDashes;
-    function dashesToTitle(name) {
-        return (name ?? "").replace(/-+/g, " ").trim();
-    }
-    LibraryUtil.dashesToTitle = dashesToTitle;
-    function cleanDir(dir) {
-        return cleanDirSegments(dir).join("/");
-    }
-    LibraryUtil.cleanDir = cleanDir;
-    function cleanDirSegments(dir) {
-        const result = [];
-        for (const part of (dir ?? "").split(/[\/\\]+/)) {
-            const clean = LibraryUtil.cleanTitle(part);
-            if (clean) {
-                result.push(clean);
-            }
-        }
-        return result;
-    }
-    function buildName(id, dir, title) {
-        const segments = [];
-        for (const segment of cleanDirSegments(dir)) {
-            segments.push(segment.replace(/ +/g, "-"));
-        }
-        const clean = LibraryUtil.cleanTitle(title);
-        if (clean) {
-            segments.push(`${id}-${clean.replace(/ +/g, "-")}`);
-        }
-        else {
-            segments.push(id);
-        }
-        return segments.join("/");
-    }
-    LibraryUtil.buildName = buildName;
-    function parseName(name) {
-        const segments = (name ?? "").split(/[\/\\]+/).filter(Boolean);
-        if (segments.length == 0) {
-            return null;
-        }
-        const last = segments.pop();
-        const match = last.match(/^(\d{4}-\d{2}-\d{2}-\d{5})(?:-(.*))?$/);
-        if (match == null) {
-            return null;
-        }
-        const dirSegments = [];
-        for (const segment of segments) {
-            dirSegments.push(LibraryUtil.dashesToTitle(segment));
-        }
-        return {
-            id: match[1],
-            dir: dirSegments.join("/"),
-            title: LibraryUtil.dashesToTitle(match[2] ?? "")
-        };
-    }
-    LibraryUtil.parseName = parseName;
-    function buildPath(id, dir, title, key, ext) {
-        let result = LibraryUtil.buildName(id, dir, title);
-        if (key) {
-            result += `.${key}`;
-        }
-        if (ext) {
-            result += `.${ext}`;
-        }
-        return result;
-    }
-    LibraryUtil.buildPath = buildPath;
-    function parsePath(path) {
-        const segments = (path ?? "").split(/[\/\\]+/).filter(Boolean);
-        if (segments.length == 0) {
-            return null;
-        }
-        const last = segments.pop();
-        const parts = last.split(".");
-        let base = last;
-        let key = "";
-        let ext = "";
-        if (parts.length >= 3) {
-            ext = parts.pop();
-            key = parts.pop();
-            base = parts.join(".");
-        }
-        else if (parts.length == 2) {
-            ext = parts.pop();
-            base = parts[0];
-        }
-        segments.push(base);
-        const parsed = LibraryUtil.parseName(segments.join("/"));
-        if (parsed == null) {
-            return null;
-        }
-        return { ...parsed, key, ext };
-    }
-    LibraryUtil.parsePath = parsePath;
-    async function readEntries(path) {
-        const data = await FileUtil.readJSONLocked(path) ?? {};
-        return data.entries ?? {};
-    }
-    LibraryUtil.readEntries = readEntries;
-    async function setEntry(path, name, entry) {
-        const lock = await FileUtil.lock(path);
-        try {
-            const data = await FileUtil.readJSONRAW(path) ?? {};
-            data.entries = data.entries ?? {};
-            data.entries[name] = entry;
-            await FileUtil.writeJSONRAW(path, data);
-        }
-        finally {
-            lock.release();
-        }
-    }
-    LibraryUtil.setEntry = setEntry;
-    async function getEntry(path, name) {
-        const data = await FileUtil.readJSONLocked(path) ?? {};
-        const entries = data.entries ?? {};
-        return entries[name];
-    }
-    LibraryUtil.getEntry = getEntry;
-    async function removeEntry(path, name) {
-        const lock = await FileUtil.lock(path);
-        try {
-            const data = await FileUtil.readJSONRAW(path) ?? {};
-            data.entries = data.entries ?? {};
-            delete data.entries[name];
-            await FileUtil.writeJSONRAW(path, data);
-        }
-        finally {
-            lock.release();
-        }
-    }
-    LibraryUtil.removeEntry = removeEntry;
-    async function listDirectoryEntries(root) {
-        try {
-            return await NodeUtil.readDir(root);
-        }
-        catch {
-            console.warn(`unable to list directory of ${root}`);
-        }
-        return [];
-    }
-    LibraryUtil.listDirectoryEntries = listDirectoryEntries;
-    async function listFoldersWithSettings(root) {
-        const result = [];
-        for (const folder of await listDirectoryEntries(root)) {
-            const settingsPath = NodeUtil.getPath(root, folder, "settings.json");
-            if (await FileUtil.exists(settingsPath)) {
-                result.push(folder);
-            }
-        }
-        result.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
-        return result;
-    }
-    LibraryUtil.listFoldersWithSettings = listFoldersWithSettings;
-})(LibraryUtil || (LibraryUtil = {}));
-var ArkUtil;
-(function (ArkUtil) {
-    const arksPath = SettingsUtil.getLocation("/ThinkTank/Agora/Arks");
-    const defaultSettings = {};
-    async function initialize() {
-        await NodeUtil.makeDir(arksPath, { recursive: true });
-        const arkList = await getArkNames();
-        if (arkList.length) {
-            return;
-        }
-        const arkFolder = NodeUtil.getPath(arksPath, "Nemo");
-        await NodeUtil.makeDir(arkFolder, { recursive: true });
-        const settingsPath = NodeUtil.getPath(arkFolder, "settings.json");
-        await SettingsUtil.edit(settingsPath, {}, {});
-    }
-    ArkUtil.initialize = initialize;
-    async function readArkSettings(arkName) {
-        const settingsPath = NodeUtil.getPath(arksPath, arkName, "settings.json");
-        return SettingsUtil.read(settingsPath, defaultSettings);
-    }
-    ArkUtil.readArkSettings = readArkSettings;
-    async function editArkSettings(arkName, overrides) {
-        const settingsPath = NodeUtil.getPath(arksPath, arkName, "settings.json");
-        return SettingsUtil.edit(settingsPath, overrides, defaultSettings);
-    }
-    ArkUtil.editArkSettings = editArkSettings;
-    async function getArkNames() {
-        return LibraryUtil.listFoldersWithSettings(arksPath);
-    }
-    ArkUtil.getArkNames = getArkNames;
-    async function readRawArkSettings(arkName) {
-        const settingsPath = NodeUtil.getPath(arksPath, arkName, "settings.json");
-        return FileUtil.readJSONLocked(settingsPath);
-    }
-    ArkUtil.readRawArkSettings = readRawArkSettings;
-    async function createArk(name) {
-        const arkFolder = NodeUtil.getPath(arksPath, name);
-        await NodeUtil.makeDir(arkFolder, { recursive: true });
-        const settingsPath = NodeUtil.getPath(arkFolder, "settings.json");
-        await SettingsUtil.edit(settingsPath, {}, {});
-        return name;
-    }
-    ArkUtil.createArk = createArk;
-    async function removeArk(name) {
-        await NodeUtil.remove(NodeUtil.getPath(arksPath, name), { recursive: true });
-        return name;
-    }
-    ArkUtil.removeArk = removeArk;
-})(ArkUtil || (ArkUtil = {}));
 var ContextUtil;
 (function (ContextUtil) {
     const chatsPath = SettingsUtil.getLocation("/ThinkTank/Agora/Chats");
@@ -2931,7 +2788,7 @@ var ParamsUtil;
         const workshops = await WorkshopUtil.getSettings();
         const globalSettings = await ChatUtil.readGlobalSettings();
         const chatSettings = await ChatUtil.readChatSettings(chatID);
-        return applyMemberDefaults(SettingsUtil.mergeAll(workshops, globalSettings, chatSettings, { chatID }));
+        return applyMemberDefaults(SettingsUtil.merge(workshops, globalSettings, chatSettings, { chatID }));
     }
     ParamsUtil.getBaseSettings = getBaseSettings;
     async function getCombinedSettings(chatID) {
@@ -2944,7 +2801,7 @@ var ParamsUtil;
         const workshops = await WorkshopUtil.getSettings();
         const globalSettings = await ChatUtil.readGlobalSettings();
         const chatSettings = await ChatUtil.readChatSettings(chatID);
-        return applyMemberDefaults(SettingsUtil.mergeAll(workshops, globalSettings, chatSettings, { chatID, models, handler }));
+        return applyMemberDefaults(SettingsUtil.merge(workshops, globalSettings, chatSettings, { chatID, models, handler }));
     }
     ParamsUtil.getBaseParams = getBaseParams;
     async function getCombinedParams(chatID, handler, arkName) {
@@ -2958,7 +2815,7 @@ var ParamsUtil;
         const models = await ModelUtil.readModels();
         const workshops = await WorkshopUtil.getSettings();
         const globalSettings = await ChatUtil.readGlobalSettings();
-        return applyMemberDefaults(SettingsUtil.mergeAll(workshops, globalSettings, { chatID: "global", models, handler }));
+        return applyMemberDefaults(SettingsUtil.merge(workshops, globalSettings, { chatID: "global", models, handler }));
     }
     ParamsUtil.getGlobalParams = getGlobalParams;
     function applyMemberDefaults(settings) {
@@ -2972,11 +2829,11 @@ var ParamsUtil;
         const settings = baseSettings;
         const arkSettings = await ArkUtil.readArkSettings(arkName);
         const chatSettings = await ChatUtil.readChatSettings(settings.chatID);
-        return applyMemberDefaults(SettingsUtil.mergeAll(baseSettings, arkSettings, chatSettings, { arkName }));
+        return applyMemberDefaults(SettingsUtil.merge(baseSettings, arkSettings, chatSettings, { arkName }));
     }
     async function setArkSettings(baseSettings, arkName) {
         const arkSettings = await ArkUtil.readArkSettings(arkName);
-        return SettingsUtil.mergeAll(baseSettings, arkSettings, { arkName });
+        return SettingsUtil.merge(baseSettings, arkSettings, { arkName });
     }
     ParamsUtil.setArkSettings = setArkSettings;
 })(ParamsUtil || (ParamsUtil = {}));
@@ -4481,7 +4338,7 @@ Check a Prisms generation:
         }
         const described = await describeContent(params, image);
         const result = { ...entry, title: described.title, short: described.short, long: described.long };
-        const newName = LibraryUtil.buildDatedName(entry.time, described.title);
+        const newName = LibraryUtil.datedName(entry.time, described.title);
         if (newName != name && await LibraryUtil.getEntry(ImageWorkshop.cataloguePath, newName) == null) {
             await moveEntryFiles(name, newName, entry.ext);
             await LibraryUtil.removeEntry(ImageWorkshop.cataloguePath, name);
@@ -4613,7 +4470,7 @@ Check a Prisms generation:
         if (entry == null) {
             return null;
         }
-        const name = LibraryUtil.buildDatedName(entry.time, newName);
+        const name = LibraryUtil.datedName(entry.time, newName);
         if (name != oldName && await LibraryUtil.getEntry(ImageWorkshop.cataloguePath, name)) {
             return null;
         }
@@ -7961,7 +7818,7 @@ Read a document by name:
         }
         const { title, short, long } = await DocumentWorkshop.describeContent(params, data);
         const result = { ...entry, title, short, long };
-        const newName = LibraryUtil.buildDatedName(entry.time, title);
+        const newName = LibraryUtil.datedName(entry.time, title);
         if (newName != name && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, newName) == null) {
             const newPath = NodeUtil.getPath(DocumentWorkshop.storagePath, `${newName}.${entry.ext}`);
             await NodeUtil.rename(documentPath, newPath);
@@ -8115,7 +7972,7 @@ Read a document by name:
         const dot = newName.lastIndexOf(".");
         const typed = dot > 0 ? newName.slice(0, dot) : newName;
         const ext = dot > 0 ? newName.slice(dot + 1) : entry.ext;
-        const name = LibraryUtil.buildDatedName(entry.time, typed);
+        const name = LibraryUtil.datedName(entry.time, typed);
         if (name != oldName && await LibraryUtil.getEntry(DocumentWorkshop.cataloguePath, name)) {
             return null;
         }
@@ -9952,7 +9809,7 @@ var ChatUtil;
     ChatUtil.editChatSettings = editChatSettings;
     async function getChatMetas() {
         const result = [];
-        for (const chatID of await LibraryUtil.listFoldersWithSettings(chatsPath)) {
+        for (const chatID of await FolderLibrary.listFolders(chatsPath)) {
             const settingsPath = NodeUtil.getPath(chatsPath, chatID, "settings.json");
             const settingsData = await FileUtil.readJSONLocked(settingsPath);
             if (settingsData) {
@@ -10001,7 +9858,9 @@ var ChatUtil;
     }
     ChatUtil.latestChat = latestChat;
     async function createMeta() {
-        const { year, month, day, time, padded } = await LibraryUtil.nextParts(globalSettingsPath);
+        const time = Date.now();
+        const id = await LibraryUtil.nextID(globalSettingsPath);
+        const [year, month, day, padded] = id.split("-");
         return {
             chatID: `${year}-${month}-${day}-${padded}`,
             title: `Chat ${year}-${month} ${padded}`,
